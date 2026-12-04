@@ -96,7 +96,11 @@
   .secure svg { width: 14px; height: 14px; }
 
   /* ---- Karakter şeridi ---- */
-  .character { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 12px; }
+  .character-card { padding: 12px; }
+  .character { display: flex; align-items: center; gap: 14px; padding: 0 2px 0 0; }
+  .model-seg { margin-top: 12px; }
+  .model-seg button { padding: 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .model-seg button small { font: 500 11.5px/1 var(--sans); color: var(--muted); }
   .character img { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; object-position: top; background: var(--tile); }
   .character .meta { flex: 1; min-width: 0; }
   .character .meta b { display: block; font-weight: 600; }
@@ -259,10 +263,13 @@
         </div>
       </div>
 
-      <div class="card character">
-        <img id="preview" alt="Karakter">
-        <div class="meta"><b>Karakter</b><small>Kling AI Avatar · 720p</small></div>
-        <label class="link" for="imgInput"><span data-icon="refresh"></span>Değiştir</label>
+      <div class="card character-card">
+        <div class="character">
+          <img id="preview" alt="Karakter">
+          <div class="meta"><b>Karakter</b><small id="modelSummary"></small></div>
+          <label class="link" for="imgInput"><span data-icon="refresh"></span>Değiştir</label>
+        </div>
+        <div class="seg model-seg" id="segModel"></div>
       </div>
 
       <div class="card composer">
@@ -392,9 +399,11 @@
 
 // ---- Modeller ve fiyatlar ----
 const TTS_MODEL = "fal-ai/elevenlabs/tts/eleven-v3";
-const AVATAR_MODEL = "fal-ai/kling-video/ai-avatar/v2/standard";
+const VIDEO_MODELS = {
+  standard: { label: "Standard", res: "720p",  endpoint: "fal-ai/kling-video/ai-avatar/v2/standard", pricePerSec: 0.0562 },
+  pro:      { label: "Pro",      res: "1080p", endpoint: "fal-ai/kling-video/ai-avatar/v2/pro",      pricePerSec: 0.115 },
+};
 const PRICE_TTS_PER_CHAR = 0.10 / 1000;   // $
-const PRICE_VIDEO_PER_SEC = 0.0562;       // $
 const CHARS_PER_SEC = 14;                 // tahmin için (örnekte ~15,5)
 const IMG_MAX_SIDE = 1600;                // daha büyük görseller küçültülür
 const MAX_WORDS = 3;
@@ -418,7 +427,7 @@ const TONES = [
     prompt: "She speaks directly to the camera in an upbeat, energetic and cheerful tone, smiling often. Lively facial expressions, natural blinking, subtle head nods. Camera static." },
 ];
 const DEFAULT_SETTINGS = {
-  voice: "Sarah", language_code: "tr", stability: 0.5,
+  model: "standard", voice: "Sarah", language_code: "tr", stability: 0.5,
   apply_text_normalization: "auto", output_format: "mp3_44100_128", prompt: TONES[0].prompt,
 };
 
@@ -550,6 +559,7 @@ function setSetting(k, v) {
   settings[k] = v;
   localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
   renderSettings();
+  renderEstimate();
 }
 const press = (el, on) => el.setAttribute("aria-pressed", on ? "true" : "false");
 
@@ -566,6 +576,9 @@ function buildSettings() {
   seg("segLang", LANGS, "language_code");
   seg("segNorm", NORMS, "apply_text_normalization");
   seg("segFormat", FORMATS, "output_format");
+  $("segModel").innerHTML = Object.entries(VIDEO_MODELS).map(([k, m]) =>
+    `<button type="button" data-v="${k}">${m.label} · ${m.res}<small>$${m.pricePerSec.toFixed(3)} / sn</small></button>`).join("");
+  $("segModel").querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting("model", b.dataset.v)));
 
   $("stability").oninput = (e) => setSetting("stability", Number(e.target.value));
 
@@ -573,7 +586,10 @@ function buildSettings() {
   document.querySelectorAll("[data-tone]").forEach((b) => (b.onclick = () => setSetting("prompt", TONES.find((t) => t.id === b.dataset.tone).prompt)));
   $("prompt").oninput = (e) => setSetting("prompt", e.target.value);
 
-  $("sReset").onclick = () => { settings = { ...DEFAULT_SETTINGS }; localStorage.removeItem(LS_SETTINGS); renderSettings(); };
+  $("sReset").onclick = () => {  // video modeli (karakter kartındaki seçim) korunur
+    settings = { ...DEFAULT_SETTINGS, model: settings.model };
+    localStorage.setItem(LS_SETTINGS, JSON.stringify(settings)); renderSettings(); renderEstimate();
+  };
   paintIcons($("settings"));
 }
 function stabWord(v) { return v < 0.35 ? "Duygulu" : v > 0.65 ? "Sakin" : "Dengeli"; }
@@ -581,7 +597,9 @@ function renderSettings() {
   const s = settings;
   document.querySelectorAll("[data-voice]").forEach((b) => press(b, b.dataset.voice === s.voice));
   const lang = LANGS.find(([v]) => v === s.language_code) || LANGS[LANGS.length - 1];
-  [["segLang", s.language_code], ["segNorm", s.apply_text_normalization], ["segFormat", s.output_format]]
+  const vm = VIDEO_MODELS[s.model] || VIDEO_MODELS.standard;
+  $("modelSummary").textContent = "Kling AI Avatar v2";
+  [["segModel", s.model], ["segLang", s.language_code], ["segNorm", s.apply_text_normalization], ["segFormat", s.output_format]]
     .forEach(([id, val]) => $(id).querySelectorAll("button").forEach((b) => press(b, b.dataset.v === val)));
   $("voiceLabel").textContent = s.voice;
   $("langLabel").textContent = lang[2];
@@ -602,7 +620,8 @@ function currentSettings() {
 function estimate(text) {
   const chars = text.length;
   const secs = Math.max(1, chars / CHARS_PER_SEC);
-  return { secs, cost: chars * PRICE_TTS_PER_CHAR + secs * PRICE_VIDEO_PER_SEC };
+  const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
+  return { secs, cost: chars * PRICE_TTS_PER_CHAR + secs * vm.pricePerSec };
 }
 const money = (x) => "$" + x.toFixed(2);
 function renderEstimate() {
@@ -736,7 +755,8 @@ async function run(job) {
       if (!job.avatarReq) {
         setStatus("Video isteği gönderiliyor…");
         const image_url = await getImageDataURL();
-        job.avatarReq = await submit(AVATAR_MODEL, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
+        const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
+        job.avatarReq = await submit(vm.endpoint, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
         saveJob(job);
       }
       const r = await waitResult(job.avatarReq, "Video");
@@ -848,7 +868,7 @@ async function burnCaptions(rawBlob, words, onProgress) {
   const dest = ac.createMediaStreamDestination();
   src.connect(dest);  // hoparlöre bağlanmıyor: kayıt sessiz yapılır
   const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 160_000 });
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: H >= 1600 ? 14_000_000 : 8_000_000, audioBitsPerSecond: 160_000 });
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise((r) => (rec.onstop = r));
