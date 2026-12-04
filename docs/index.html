@@ -177,6 +177,11 @@
   .bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 14px 0 10px; }
   .bar i { display: block; height: 100%; width: 0; background: var(--ink); transition: width .4s ease; }
   .bar.indet i { width: 35%; animation: indet 1.4s ease-in-out infinite; }
+  .skel { display: inline-block; width: 3.6em; height: .95em; border-radius: 6px; vertical-align: -0.12em;
+    background: linear-gradient(90deg, rgba(23,22,26,.07) 25%, rgba(23,22,26,.16) 50%, rgba(23,22,26,.07) 75%);
+    background-size: 200% 100%; animation: shimmer 1.1s linear infinite; }
+  .btn.primary .skel { background-image: linear-gradient(90deg, rgba(255,255,255,.12) 25%, rgba(255,255,255,.32) 50%, rgba(255,255,255,.12) 75%); }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
   @keyframes indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
   .status { font-size: 13px; color: var(--ink-2); margin: 0; min-height: 20px; }
   .note { display: flex; gap: 10px; background: #FBF6EA; border-radius: var(--r-md); padding: 12px 14px; font-size: 13px; color: #6B5A2E; margin-top: 16px; }
@@ -403,7 +408,7 @@ const VIDEO_MODELS = {
   standard: { label: "Standard", res: "720p",  endpoint: "fal-ai/kling-video/ai-avatar/v2/standard", pricePerSec: 0.0562 },
   pro:      { label: "Pro",      res: "1080p", endpoint: "fal-ai/kling-video/ai-avatar/v2/pro",      pricePerSec: 0.115 },
 };
-const PRICE_TTS_PER_CHAR = 0.10 / 1000;   // $
+let ttsPerChar = 0.10 / 1000;             // $ (yedek; fal.ai fiyat servisinden güncellenir)
 const CHARS_PER_SEC = 14;                 // tahmin için (örnekte ~15,5)
 const IMG_MAX_SIDE = 1600;                // daha büyük görseller küçültülür
 const MAX_WORDS = 3;
@@ -507,7 +512,8 @@ $("keySave").onclick = () => {
   }
   localStorage.setItem(LS_KEY, k);
   $("keyInput").value = ""; $("keyErr").textContent = "";
-  showScreens();
+  localStorage.removeItem(LS_PRICES);
+  showScreens(); refreshPricing();
 };
 $("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
 $("keyForget").onclick = async () => {
@@ -576,9 +582,7 @@ function buildSettings() {
   seg("segLang", LANGS, "language_code");
   seg("segNorm", NORMS, "apply_text_normalization");
   seg("segFormat", FORMATS, "output_format");
-  $("segModel").innerHTML = Object.entries(VIDEO_MODELS).map(([k, m]) =>
-    `<button type="button" data-v="${k}">${m.label} · ${m.res}<small>$${m.pricePerSec.toFixed(3)} / sn</small></button>`).join("");
-  $("segModel").querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting("model", b.dataset.v)));
+  renderModelSeg();
 
   $("stability").oninput = (e) => setSetting("stability", Number(e.target.value));
 
@@ -591,6 +595,11 @@ function buildSettings() {
     localStorage.setItem(LS_SETTINGS, JSON.stringify(settings)); renderSettings(); renderEstimate();
   };
   paintIcons($("settings"));
+}
+function renderModelSeg() {
+  $("segModel").innerHTML = Object.entries(VIDEO_MODELS).map(([k, m]) =>
+    `<button type="button" data-v="${k}">${m.label} · ${m.res}<small>${priceHTML(m.pricePerSec, 3)} / sn</small></button>`).join("");
+  $("segModel").querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting("model", b.dataset.v)));
 }
 function stabWord(v) { return v < 0.35 ? "Duygulu" : v > 0.65 ? "Sakin" : "Dengeli"; }
 function renderSettings() {
@@ -621,9 +630,73 @@ function estimate(text) {
   const chars = text.length;
   const secs = Math.max(1, chars / CHARS_PER_SEC);
   const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
-  return { secs, cost: chars * PRICE_TTS_PER_CHAR + secs * vm.pricePerSec };
+  return { secs, cost: chars * ttsPerChar + secs * vm.pricePerSec };
 }
-const money = (x) => "$" + x.toFixed(2);
+const usd = (x, d = 2) => "$" + x.toFixed(d);
+const tl = (x) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x * usdTry);
+// TL gösterilir; kur alınamazsa yedek olarak dolar
+const both = (x, d = 2) => usdTry ? tl(x) : usd(x, d);
+
+// ---- Canlı fiyat (fal.ai) ve kur (USD→TRY) ----
+const LS_PRICES = "fiyatlar", LS_FX = "kur", CACHE_TTL = 6 * 3600e3;  // 6 saat
+let usdTry = null, fxDate = null, pricesLive = false;
+let pricingReady = false, pricingPromise = Promise.resolve();
+// Fiyat/kur yüklenirken yer tutucu animasyon; yüklenince TL (kur yoksa $)
+const priceHTML = (x, d = 2) => pricingReady ? both(x, d) : '<span class="skel" aria-label="Yükleniyor"></span>';
+const withTimeout = (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+function readCache(k) {
+  try { const c = JSON.parse(localStorage.getItem(k)); return c && Date.now() - c.t < CACHE_TTL ? c.data : null; } catch { return null; }
+}
+function writeCache(k, data) { localStorage.setItem(k, JSON.stringify({ t: Date.now(), data })); }
+function applyPrices(list) {
+  let n = 0;
+  for (const p of list || []) {
+    if (p.currency !== "USD" || !(p.unit_price >= 0)) continue;
+    if (p.endpoint_id === TTS_MODEL && /^1000 char/i.test(p.unit)) { ttsPerChar = p.unit_price / 1000; n++; }
+    for (const m of Object.values(VIDEO_MODELS))
+      if (m.endpoint === p.endpoint_id && p.unit === "seconds") { m.pricePerSec = p.unit_price; n++; }
+  }
+  pricesLive = n > 0;
+}
+async function loadPrices() {
+  const cached = readCache(LS_PRICES);
+  if (cached) return applyPrices(cached);
+  if (!getKey()) return;
+  try {
+    const q = [TTS_MODEL, ...Object.values(VIDEO_MODELS).map((m) => m.endpoint)]
+      .map((e) => "endpoint_id=" + encodeURIComponent(e)).join("&");
+    const j = await falFetch("https://api.fal.ai/v1/models/pricing?" + q, { signal: withTimeout(6000) });
+    applyPrices(j.prices);
+    if (pricesLive) writeCache(LS_PRICES, j.prices);
+  } catch (err) { console.warn("Fiyatlar alınamadı, sabit fiyatlar kullanılıyor:", err); }
+}
+async function loadFx() {
+  const cached = readCache(LS_FX);
+  if (cached) { usdTry = cached.rate; fxDate = cached.date; return; }
+  try {
+    const j = await (await fetch("https://open.er-api.com/v6/latest/USD", { signal: withTimeout(6000) })).json();
+    const rate = j?.rates?.TRY;
+    if (j?.result === "success" && rate > 0) {
+      usdTry = rate; fxDate = j.time_last_update_unix ? new Date(j.time_last_update_unix * 1000) : null;
+      writeCache(LS_FX, { rate, date: fxDate });
+    }
+  } catch (err) { console.warn("Kur alınamadı:", err); }
+}
+function refreshPricing() {
+  pricingReady = false;
+  renderModelSeg(); renderSettings(); renderEstimate();
+  pricingPromise = Promise.all([loadPrices(), loadFx()]).finally(() => {
+    pricingReady = true;
+    renderModelSeg(); renderSettings(); renderEstimate();
+  });
+  return pricingPromise;
+}
+function pricingNote() {
+  const src = pricesLive ? "Fiyatlar fal.ai'dan güncel alındı." : "Fiyatlar sabit (fal.ai'a ulaşılamadı).";
+  if (!usdTry) return src + " TL kuru alınamadı.";
+  const d = fxDate ? new Date(fxDate).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
+  return `${src}\nKur: 1 $ = ${new Intl.NumberFormat("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usdTry)} ₺${d ? " (" + d + ")" : ""}.`;
+}
 function renderEstimate() {
   const t = $("text").value.trim();
   $("charCount").textContent = `${t.length} karakter`;
@@ -631,8 +704,8 @@ function renderEstimate() {
   $("goCost").textContent = "";
   if (!t) return;
   const e = estimate(t);
-  $("estimateText").textContent = `≈ ${Math.round(e.secs)} sn · ${money(e.cost)}`;
-  $("goCost").textContent = "· " + money(e.cost);
+  $("estimateText").innerHTML = `≈ ${Math.round(e.secs)} sn · ${priceHTML(e.cost)}`;
+  $("goCost").innerHTML = "· " + priceHTML(e.cost);
 }
 $("text").oninput = renderEstimate;
 
@@ -691,8 +764,13 @@ $("go").onclick = async () => {
   if (!text) { $("text").focus(); return; }
   const old = loadJob();
   if (old && !old.videoUrl && !await ask({ title: "Yarım kalan bir iş var", body: "Onu bırakıp yenisini başlatayım mı?", ok: "Yenisini başlat" })) return;
+  await pricingPromise;  // fiyat/kur yüklenmeden onay sorma
   const e = estimate(text);
-  if (!await ask({ title: `Tahmini maliyet ${money(e.cost)}`, body: `Yaklaşık ${Math.round(e.secs)} saniyelik video.\nÜcret fal.ai hesabından düşülür.`, ok: "Üret" })) return;
+  const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
+  if (!await ask({
+    title: `Tahmini maliyet ${both(e.cost)}`,
+    body: `Yaklaşık ${Math.round(e.secs)} saniyelik video · ${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}`,
+    ok: "Üret" })) return;
   const job = { text, settings: currentSettings(), createdAt: Date.now() };
   saveJob(job);
   run(job);
@@ -918,6 +996,7 @@ buildSettings();
 renderSettings();
 renderEstimate();
 showScreens();
+refreshPricing();
 </script>
 </body>
 </html>
