@@ -147,6 +147,9 @@
   .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
   .chip[aria-pressed="true"] .av { background: rgba(255,255,255,.16); color: #fff; }
   .chip svg { width: 14px; height: 14px; }
+  .chip .av svg { width: 12px; height: 12px; }
+  .chip.playing .av { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.15); } }
   .sublabel { font-size: 12px; color: var(--muted); margin: 10px 0 7px; }
   .sublabel:first-child { margin-top: 0; }
 
@@ -154,10 +157,6 @@
   .seg button { appearance: none; flex: 1; border: 0; background: transparent; border-radius: 9px; padding: 8px 4px; font: 600 13px/1 var(--sans); color: var(--ink-2); cursor: pointer; transition: all .15s ease; white-space: nowrap; }
   .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(23,22,26,.12); }
 
-  .range-wrap { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
-  input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; height: 4px; border-radius: 4px; outline: none; background: linear-gradient(to right, var(--ink) var(--p, 50%), var(--line-2) var(--p, 50%)); }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 1px solid var(--line-2); box-shadow: 0 2px 6px rgba(23,22,26,.18); cursor: pointer; }
-  input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 1px solid var(--line-2); box-shadow: 0 2px 6px rgba(23,22,26,.18); cursor: pointer; }
   .prompt-box { margin-top: 10px; font-size: 13.5px; min-height: 92px; }
   .settings-foot { display: flex; justify-content: flex-end; padding-top: 6px; }
 
@@ -235,8 +234,6 @@
   .dlg-actions .btn { padding: 12px 18px; }
   .btn:focus { outline: none; }
   .btn:focus-visible, .chip:focus-visible, .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  #tones { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-  #tones .chip { justify-content: center; }
 
   .fade { animation: fade .35s ease both; }
   @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -325,6 +322,7 @@
               <div class="chips scroll" id="voicesF"></div>
               <div class="sublabel">Erkek</div>
               <div class="chips scroll" id="voicesM"></div>
+              <p class="hint" id="voiceHint">Dinlemek için sese dokun. Örnekler İngilizce, Türkçe okuyuşta ton benzer olur.</p>
             </div>
           </div>
 
@@ -335,36 +333,13 @@
             </div>
           </div>
 
-          <div class="param">
-            <div class="body">
-              <div class="param-head"><span class="tile sm" data-icon="gauge"></span><b>Stabilite</b><span id="stabLabel"></span></div>
-              <div class="range-wrap"><span>Duygulu</span><input id="stability" type="range" min="0" max="1" step="0.05"><span>Sakin</span></div>
-            </div>
-          </div>
-
-          <div class="param">
-            <div class="body">
-              <div class="param-head"><span class="tile sm" data-icon="hash"></span><b>Metin normalizasyonu</b></div>
-              <div class="seg" id="segNorm"></div>
-              <p class="hint">Sayı ve kısaltmaların okunuşu (ör. “3” → “üç”).</p>
-            </div>
-          </div>
-
-          <div class="param">
-            <div class="body">
-              <div class="param-head"><span class="tile sm" data-icon="wave"></span><b>Ses kalitesi</b></div>
-              <div class="seg" id="segFormat"></div>
-            </div>
-          </div>
-
           <div class="group-title">Video · Kling AI Avatar v2</div>
 
           <div class="param">
             <div class="body">
-              <div class="param-head"><span class="tile sm" data-icon="video"></span><b>Tavır</b><span id="toneLabel"></span></div>
-              <div class="chips" id="tones"></div>
-              <textarea id="prompt" class="prompt-box" spellcheck="false" aria-label="Video prompt'u (İngilizce)"></textarea>
-              <p class="hint">Prompt İngilizce. El ve kol hareketi genelde uygulanmaz.</p>
+              <div class="param-head"><span class="tile sm" data-icon="video"></span><b>Prompt</b></div>
+              <textarea id="prompt" class="prompt-box" spellcheck="false" aria-label="Video prompt'u"></textarea>
+              <p class="hint">Karakterin nasıl konuşacağını tarif et: tavır, mimik, baş hareketi. İngilizce daha iyi sonuç verir. Arka plan ve kıyafet görselden gelir, prompt ile değişmez.</p>
             </div>
           </div>
 
@@ -462,25 +437,14 @@ const MAX_WORDS = 3;
 const HIGHLIGHT = "#FFD700";
 
 // ---- Parametre seçenekleri ----
-const VOICES_F = ["Sarah", "Aria", "Laura", "Charlotte", "Alice", "Matilda", "Jessica", "Lily", "Rachel", "River"];
+const VOICES_F = ["Sarah", "Laura", "Alice", "Matilda", "Jessica", "Lily", "River"];
 const VOICES_M = ["Roger", "Charlie", "George", "Callum", "Liam", "Will", "Eric", "Chris", "Brian", "Daniel", "Bill"];
 const LANGS = [["tr", "TR", "Türkçe"], ["en", "EN", "İngilizce"], ["de", "DE", "Almanca"], ["fr", "FR", "Fransızca"],
                ["es", "ES", "İspanyolca"], ["ar", "AR", "Arapça"], ["", "Oto", "Otomatik"]];
-const NORMS = [["auto", "Otomatik"], ["on", "Açık"], ["off", "Kapalı"]];
-const FORMATS = [["mp3_44100_64", "64 kbps"], ["mp3_44100_96", "96 kbps"], ["mp3_44100_128", "128 kbps"]];
-const TONES = [
-  { id: "serious", label: "Ciddi", icon: "alert",
-    prompt: "She speaks directly to the camera in a slightly serious, cautionary but friendly tone. Natural blinking, subtle head movement, hands relaxed at her sides. Camera static." },
-  { id: "warm", label: "Samimi", icon: "heart",
-    prompt: "She speaks directly to the camera in a warm, friendly and reassuring tone, with a gentle smile. Natural blinking, subtle head movement, hands relaxed at her sides. Camera static." },
-  { id: "teach", label: "Öğretici", icon: "book",
-    prompt: "She speaks directly to the camera in a calm, clear, explanatory teacher-like tone. Composed expression, natural blinking, subtle head movement, hands relaxed at her sides. Camera static." },
-  { id: "upbeat", label: "Enerjik", icon: "zap",
-    prompt: "She speaks directly to the camera in an upbeat, energetic and cheerful tone, smiling often. Lively facial expressions, natural blinking, subtle head nods. Camera static." },
-];
 const DEFAULT_SETTINGS = {
-  model: "standard", voice: "Sarah", language_code: "tr", stability: 0.5,
-  apply_text_normalization: "auto", output_format: "mp3_44100_128", prompt: TONES[0].prompt,
+  model: "standard", voice: "Sarah", language_code: "tr",
+  prompt: "She speaks directly to the camera in a slightly serious, cautionary but friendly tone. " +
+          "Natural blinking, subtle head movement, hands relaxed at her sides. Camera static.",
 };
 
 // ?test → ücretsiz test modu: üretim istekleri taklit edilir (docs/test/ klasöründeki örnekle)
@@ -608,7 +572,62 @@ $("imgInput").onchange = async (ev) => {
 let settings = loadSettings();
 function loadSettings() {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(LS_SETTINGS)) || {}; } catch {}
-  return { ...DEFAULT_SETTINGS, ...saved };
+  const s = { ...DEFAULT_SETTINGS, ...saved };
+  if (![...VOICES_F, ...VOICES_M].includes(s.voice)) s.voice = DEFAULT_SETTINGS.voice;  // listeden çıkan ses
+  return s;
+}
+
+// ---- Ses örnekleri (ElevenLabs'in hazır, İngilizce örnekleri; ücretsiz) ----
+const LS_VOICE_INFO = "sesOrnekleri";
+let voiceInfo = {};   // ad → { preview, desc }
+async function loadVoiceInfo() {
+  const cached = readCache(LS_VOICE_INFO);
+  if (cached) { voiceInfo = cached; return renderVoiceLabel(); }
+  try {
+    const j = await (await fetch("https://api.elevenlabs.io/v1/voices", { signal: withTimeout(8000) })).json();
+    const info = {};
+    for (const v of j.voices || []) {
+      const [name, desc = ""] = v.name.split(" - ");
+      if (v.preview_url) info[name.trim()] = { preview: v.preview_url, desc: desc.trim() };
+    }
+    voiceInfo = info; writeCache(LS_VOICE_INFO, info);
+  } catch (err) { console.warn("Ses örnekleri alınamadı:", err); }
+  renderVoiceLabel();
+}
+function renderVoiceLabel() {
+  const d = voiceInfo[settings.voice]?.desc;
+  $("voiceLabel").textContent = d ? `${settings.voice} · ${d}` : settings.voice;
+}
+const previewAudio = new Audio();
+const previewUrls = {};   // ad → blob URL (bir kez indirilir)
+let playingVoice = null;
+function markPlaying(name) {
+  document.querySelectorAll("[data-voice]").forEach((b) => {
+    const on = b.dataset.voice === name;
+    b.classList.toggle("playing", on);
+    b.querySelector(".av").innerHTML = on ? svg("wave") : b.dataset.voice[0];
+  });
+}
+function stopPreview() { previewAudio.pause(); playingVoice = null; markPlaying(null); }
+previewAudio.onended = stopPreview;
+async function playPreview(name) {
+  if (playingVoice === name) return stopPreview();
+  stopPreview();
+  const info = voiceInfo[name]; if (!info) return;
+  playingVoice = name; markPlaying(name);
+  try {
+    // Bazı örnekler text/plain türüyle geliyor; Safari'de de çalsın diye audio/mpeg olarak yeniden sarılır
+    if (!previewUrls[name]) {
+      const blob = await (await fetch(info.preview)).blob();
+      previewUrls[name] = URL.createObjectURL(new Blob([blob], { type: "audio/mpeg" }));
+    }
+    if (playingVoice !== name) return;
+    previewAudio.src = previewUrls[name];
+    await previewAudio.play();
+  } catch (err) {
+    console.warn("Örnek çalınamadı:", err);
+    delete previewUrls[name]; if (playingVoice === name) stopPreview();
+  }
 }
 function setSetting(k, v) {
   settings[k] = v;
@@ -622,21 +641,16 @@ function buildSettings() {
   const voiceChip = (v) => `<button type="button" class="chip" data-voice="${v}"><span class="av">${v[0]}</span>${v}</button>`;
   $("voicesF").innerHTML = VOICES_F.map(voiceChip).join("");
   $("voicesM").innerHTML = VOICES_M.map(voiceChip).join("");
-  document.querySelectorAll("[data-voice]").forEach((b) => (b.onclick = () => setSetting("voice", b.dataset.voice)));
+  document.querySelectorAll("[data-voice]").forEach((b) => (b.onclick = () => { setSetting("voice", b.dataset.voice); playPreview(b.dataset.voice); }));
 
   const seg = (id, opts, key) => {
     $(id).innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
     $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting(key, b.dataset.v)));
   };
   seg("segLang", LANGS, "language_code");
-  seg("segNorm", NORMS, "apply_text_normalization");
-  seg("segFormat", FORMATS, "output_format");
   renderModelSeg();
 
-  $("stability").oninput = (e) => setSetting("stability", Number(e.target.value));
 
-  $("tones").innerHTML = TONES.map((t) => `<button type="button" class="chip plain" data-tone="${t.id}"><span data-icon="${t.icon}"></span>${t.label}</button>`).join("");
-  document.querySelectorAll("[data-tone]").forEach((b) => (b.onclick = () => setSetting("prompt", TONES.find((t) => t.id === b.dataset.tone).prompt)));
   $("prompt").oninput = (e) => setSetting("prompt", e.target.value);
 
   $("sReset").onclick = () => {  // video modeli (karakter kartındaki seçim) korunur
@@ -650,25 +664,18 @@ function renderModelSeg() {
     `<button type="button" data-v="${k}">${m.label} · ${m.res}<small>${priceHTML(m.pricePerSec, 3)} / sn</small></button>`).join("");
   $("segModel").querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting("model", b.dataset.v)));
 }
-function stabWord(v) { return v < 0.35 ? "Duygulu" : v > 0.65 ? "Sakin" : "Dengeli"; }
 function renderSettings() {
   const s = settings;
   document.querySelectorAll("[data-voice]").forEach((b) => press(b, b.dataset.voice === s.voice));
   const lang = LANGS.find(([v]) => v === s.language_code) || LANGS[LANGS.length - 1];
   const vm = VIDEO_MODELS[s.model] || VIDEO_MODELS.standard;
   $("modelSummary").textContent = "Kling AI Avatar v2";
-  [["segModel", s.model], ["segLang", s.language_code], ["segNorm", s.apply_text_normalization], ["segFormat", s.output_format]]
+  [["segModel", s.model], ["segLang", s.language_code]]
     .forEach(([id, val]) => $(id).querySelectorAll("button").forEach((b) => press(b, b.dataset.v === val)));
-  $("voiceLabel").textContent = s.voice;
+  renderVoiceLabel();
   $("langLabel").textContent = lang[2];
-  $("stability").value = s.stability;
-  $("stability").style.setProperty("--p", (s.stability * 100) + "%");
-  $("stabLabel").textContent = `${stabWord(s.stability)} · ${Number(s.stability).toFixed(2)}`;
-  const tone = TONES.find((t) => t.prompt === s.prompt.trim());
-  document.querySelectorAll("[data-tone]").forEach((b) => press(b, tone && b.dataset.tone === tone.id));
-  $("toneLabel").textContent = tone ? tone.label : "Özel";
   if (document.activeElement !== $("prompt")) $("prompt").value = s.prompt;
-  $("settingsSummary").textContent = `${s.voice} · ${lang[2]} · ${stabWord(s.stability)} · ${tone ? tone.label : "Özel tavır"}`;
+  $("settingsSummary").textContent = `${s.voice} · ${lang[2]} · ${s.prompt.trim() === DEFAULT_SETTINGS.prompt ? "Varsayılan prompt" : "Özel prompt"}`;
 }
 function currentSettings() {
   return { ...settings, prompt: settings.prompt.trim() || DEFAULT_SETTINGS.prompt };
@@ -877,7 +884,9 @@ function setBar(p) {
   bar.classList.toggle("indet", p == null);
   bar.querySelector("i").style.width = p == null ? "" : Math.round(p * 100) + "%";
 }
+$("settings").addEventListener("toggle", () => { if (!$("settings").open) stopPreview(); });
 function view(name) {
+  stopPreview();
   $("composeView").hidden = name !== "compose";
   $("progressBox").hidden = name !== "progress";
   $("resultBox").hidden = name !== "result";
@@ -957,8 +966,8 @@ async function run(job) {
         setStatus("Ses isteği gönderiliyor…");
         const s = job.settings;
         job.ttsReq = await submit(TTS_MODEL, {
-          text: job.text, voice: s.voice, language_code: s.language_code || null, stability: s.stability,
-          apply_text_normalization: s.apply_text_normalization, output_format: s.output_format, timestamps: true,
+          text: job.text, voice: s.voice, language_code: s.language_code || null,
+          timestamps: true,
         });
         saveJob(job);
       }
@@ -1141,6 +1150,7 @@ renderAuto();
 renderEstimate();
 showScreens();
 refreshPricing();
+loadVoiceInfo();
 </script>
 </body>
 </html>
