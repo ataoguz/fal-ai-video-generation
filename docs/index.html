@@ -332,12 +332,6 @@
             </div>
           </div>
 
-          <div class="param">
-            <div class="body">
-              <div class="param-head"><span class="tile sm" data-icon="globe"></span><b>Dil</b><span id="langLabel"></span></div>
-              <div class="seg" id="segLang"></div>
-            </div>
-          </div>
 
           <div class="group-title">Video · Kling AI Avatar v2</div>
 
@@ -445,10 +439,9 @@ const HIGHLIGHT = "#FFD700";
 // ---- Parametre seçenekleri ----
 const VOICES_F = ["Sarah", "Laura", "Alice", "Matilda", "Jessica", "Lily", "River"];
 const VOICES_M = ["Roger", "Charlie", "George", "Callum", "Liam", "Will", "Eric", "Chris", "Brian", "Daniel", "Bill"];
-const LANGS = [["tr", "TR", "Türkçe"], ["en", "EN", "İngilizce"], ["de", "DE", "Almanca"], ["fr", "FR", "Fransızca"],
-               ["es", "ES", "İspanyolca"], ["ar", "AR", "Arapça"], ["", "Oto", "Otomatik"]];
+const TTS_LANGUAGE = "tr";   // dil seçici yok: içerik hep Türkçe (otomatik algılama yabancı terimlerde şaşabiliyor)
 const DEFAULT_SETTINGS = {
-  model: "standard", voice: "Sarah", language_code: "tr",
+  model: "standard", voice: "Sarah",
   prompt: "She speaks directly to the camera in a slightly serious, cautionary but friendly tone. " +
           "Natural blinking, subtle head movement, hands relaxed at her sides. Camera static.",
 };
@@ -687,7 +680,6 @@ function buildSettings() {
     $(id).innerHTML = opts.map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join("");
     $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => setSetting(key, b.dataset.v)));
   };
-  seg("segLang", LANGS, "language_code");
   renderModelSeg();
 
 
@@ -707,15 +699,13 @@ function renderModelSeg() {
 function renderSettings() {
   const s = settings;
   document.querySelectorAll("[data-voice]").forEach((b) => press(b, b.dataset.voice === s.voice));
-  const lang = LANGS.find(([v]) => v === s.language_code) || LANGS[LANGS.length - 1];
   const vm = VIDEO_MODELS[s.model] || VIDEO_MODELS.standard;
   $("modelSummary").textContent = "Kling AI Avatar v2";
-  [["segModel", s.model], ["segLang", s.language_code]]
+  [["segModel", s.model]]
     .forEach(([id, val]) => $(id).querySelectorAll("button").forEach((b) => press(b, b.dataset.v === val)));
   renderVoiceLabel();
-  $("langLabel").textContent = lang[2];
   if (document.activeElement !== $("prompt")) $("prompt").value = s.prompt;
-  $("settingsSummary").textContent = `${s.voice} · ${lang[2]} · ${s.prompt.trim() === DEFAULT_SETTINGS.prompt ? "Varsayılan prompt" : "Özel prompt"}`;
+  $("settingsSummary").textContent = `${s.voice} · ${s.prompt.trim() === DEFAULT_SETTINGS.prompt ? "Varsayılan prompt" : "Özel prompt"}`;
 }
 function currentSettings() {
   return { ...settings, prompt: settings.prompt.trim() || DEFAULT_SETTINGS.prompt };
@@ -1006,7 +996,7 @@ async function run(job) {
         setStatus("Ses isteği gönderiliyor…");
         const s = job.settings;
         job.ttsReq = await submit(TTS_MODEL, {
-          text: job.text, voice: s.voice, language_code: s.language_code || null,
+          text: job.text, voice: s.voice, language_code: TTS_LANGUAGE,
           timestamps: true,
         });
         saveJob(job);
