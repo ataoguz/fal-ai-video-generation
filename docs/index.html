@@ -116,6 +116,9 @@
   .scene[aria-pressed="false"] .del { display: none; }
   .video-model-label { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
   .scene-hint { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+  .toast { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50;
+    background: var(--ink); color: #fff; border-radius: 999px; padding: 11px 18px; font-size: 13.5px; font-weight: 500;
+    box-shadow: 0 10px 30px rgba(0,0,0,.25); max-width: calc(100vw - 32px); text-align: center; animation: fade .25s ease both; }
   .scene-hint a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
   .character-card { padding: 12px; }
   .character { display: flex; align-items: center; gap: 14px; padding: 0 2px 0 0; }
@@ -321,7 +324,7 @@
           <label class="link" for="imgInput"><span data-icon="refresh"></span>Karakteri değiştir</label>
         </div>
         <div class="scene-strip" id="sceneStrip"></div>
-        <p class="scene-hint">Mekan görsellerini <a href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini'de</a> ana görselden üretip “Görsel yükle” ile ekleyebilirsin.</p>
+        <p class="scene-hint">Mekan görsellerini <a id="geminiLink" href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini'de</a> ana görselden üretip “Görsel yükle” ile ekleyebilirsin. Linke dokununca ana görsel kopyalanır; Gemini'de yapıştırman yeterli (Cmd + V ya da uzun basıp “Yapıştır”).</p>
         <p class="video-model-label" id="modelSummary"></p>
         <div class="seg model-seg" id="segModel"></div>
       </div>
@@ -435,6 +438,7 @@
   <input id="sceneInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
 </main>
 
+<div id="toast" class="toast" role="status" hidden></div>
 <dialog id="dlg">
   <form method="dialog">
     <h3 id="dlgTitle"></h3>
@@ -670,6 +674,44 @@ $("sceneInput").onchange = async (ev) => {
     notify("Görsel eklenemedi", err?.message?.startsWith("Görsel") ? err.message : "Bu dosya açılamadı, JPEG ya da PNG bir görsel seç.");
   }
 };
+
+// ---- Gemini linki: ana görseli panoya kopyala, sonra Gemini'yi aç ----
+let toastTimer;
+function toast(msg, ms = 6000) {
+  $("toast").textContent = msg; $("toast").hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").hidden = true), ms);
+}
+function basePngBlob() {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext("2d").drawImage(img, 0, 0);
+      c.toBlob((b) => (b ? res(b) : rej(new Error("PNG oluşturulamadı"))), "image/png");
+    };
+    img.onerror = () => rej(new Error("Görsel okunamadı"));
+    img.src = localStorage.getItem(LS_IMG) || "";
+  });
+}
+let copiedAt = 0;
+$("geminiLink").addEventListener("click", async (e) => {
+  // Az önce kopyalandıysa (ör. sekme açılmadıysa ikinci dokunuş) normal link gibi davran
+  if (Date.now() - copiedAt < 60000) return;
+  if (!navigator.clipboard?.write || !window.ClipboardItem || !localStorage.getItem(LS_IMG)) return;
+  e.preventDefault();
+  try {
+    // Safari için blob, Promise olarak ve tıklama anında verilmeli
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": basePngBlob() })]);
+    copiedAt = Date.now();
+    toast("Ana görsel kopyalandı. Gemini'de yapıştır: Cmd + V ya da uzun basıp “Yapıştır”.");
+  } catch (err) {
+    console.warn("Panoya kopyalanamadı:", err);
+    toast("Görsel kopyalanamadı. Gemini'de ataş simgesiyle ana görseli kendin ekle.");
+  }
+  const w = window.open($("geminiLink").href, "_blank");
+  if (w) w.opener = null;
+  else toast("Ana görsel kopyalandı. Gemini açılmadıysa linke tekrar dokun.");
+});
 
 // ---- Model ayarları ----
 let settings = loadSettings();
