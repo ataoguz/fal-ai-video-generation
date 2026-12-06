@@ -128,8 +128,8 @@
   .param { padding: 16px 0; border-bottom: 1px solid var(--line); }
   .param:last-of-type { border-bottom: 0; }
   .param-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
-  .param-head b { font-weight: 600; font-size: 14.5px; flex: 1; }
-  .param-head > span:not(.tile) { color: var(--muted); font-size: 13px; }
+  .param-head b { font-weight: 600; font-size: 14.5px; flex: none; }
+  .param-head > span:not(.tile) { color: var(--muted); font-size: 13px; margin-left: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile.sm { width: 30px; height: 30px; border-radius: 9px; }
   .tile.sm svg { width: 16px; height: 16px; }
   .chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -18px; padding: 0 18px 2px; scroll-padding: 18px;
@@ -147,7 +147,12 @@
   .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
   .chip[aria-pressed="true"] .av { background: rgba(255,255,255,.16); color: #fff; }
   .chip svg { width: 14px; height: 14px; }
-  .chip .av svg { width: 12px; height: 12px; }
+  .chip .av svg { width: 10px; height: 10px; }
+  .chip .av svg path[fill] { transform: translateX(0.6px); }
+  .voice-desc { margin: -4px 0 12px; font-size: 13.5px; color: var(--ink-2); }
+  .voice-desc:empty { display: none; }
+  .tr-tag { font: 700 9.5px/1 var(--sans); letter-spacing: .04em; padding: 3px 5px; border-radius: 5px; background: #E8F1EA; color: var(--ok); }
+  .chip[aria-pressed="true"] .tr-tag { background: rgba(255,255,255,.18); color: #fff; }
   .chip.playing .av { animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(1.15); } }
   .sublabel { font-size: 12px; color: var(--muted); margin: 10px 0 7px; }
@@ -318,11 +323,12 @@
           <div class="param">
             <div class="body">
               <div class="param-head"><span class="tile sm" data-icon="mic"></span><b>Ses</b><span id="voiceLabel"></span></div>
+              <p class="voice-desc" id="voiceDesc"></p>
               <div class="sublabel">Kadın</div>
               <div class="chips scroll" id="voicesF"></div>
               <div class="sublabel">Erkek</div>
               <div class="chips scroll" id="voicesM"></div>
-              <p class="hint" id="voiceHint">Dinlemek için sese dokun. Örnekler İngilizce, Türkçe okuyuşta ton benzer olur.</p>
+              <p class="hint" id="voiceHint">Dinlemek için sese dokun. TR etiketli seslerin örneği Türkçe, diğerleri İngilizce; Türkçe okuyuşta ton benzer olur.</p>
             </div>
           </div>
 
@@ -476,6 +482,8 @@ const ICONS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/>',
+  pause: '<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor"/>',
   undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>',
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5.5 5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
@@ -578,7 +586,7 @@ function loadSettings() {
 }
 
 // ---- Ses örnekleri (ElevenLabs'in hazır, İngilizce örnekleri; ücretsiz) ----
-const LS_VOICE_INFO = "sesOrnekleri";
+const LS_VOICE_INFO = "sesOrnekleri2";
 let voiceInfo = {};   // ad → { preview, desc }
 async function loadVoiceInfo() {
   const cached = readCache(LS_VOICE_INFO);
@@ -588,15 +596,47 @@ async function loadVoiceInfo() {
     const info = {};
     for (const v of j.voices || []) {
       const [name, desc = ""] = v.name.split(" - ");
-      if (v.preview_url) info[name.trim()] = { preview: v.preview_url, desc: desc.trim() };
+      // Türkçe örnek varsa onu kullan (şu an sadece Liam ve Daniel'de var)
+      const tr = (v.verified_languages || []).find((l) => l.language === "tr" && l.preview_url);
+      const preview = tr?.preview_url || v.preview_url;
+      if (preview) info[name.trim()] = { preview, desc: desc.trim(), tr: !!tr };
     }
     voiceInfo = info; writeCache(LS_VOICE_INFO, info);
   } catch (err) { console.warn("Ses örnekleri alınamadı:", err); }
   renderVoiceLabel();
 }
+function renderVoiceTags() {
+  document.querySelectorAll("[data-voice]").forEach((b) => {
+    b.querySelector(".tr-tag")?.remove();
+    if (voiceInfo[b.dataset.voice]?.tr) b.insertAdjacentHTML("beforeend", '<span class="tr-tag">TR</span>');
+  });
+}
+// ElevenLabs'in İngilizce ses tanımlarının Türkçesi (listede yoksa İngilizcesi gösterilir)
+const VOICE_DESC_TR = {
+  Sarah: "Olgun, güven veren, kendinden emin",
+  Laura: "Hevesli, kendine has",
+  Alice: "Net, ilgi çekici eğitmen",
+  Matilda: "Bilgili, profesyonel",
+  Jessica: "Oyuncu, canlı, sıcak",
+  Lily: "Kadifemsi, oyuncu sesi",
+  River: "Rahat, nötr, bilgilendirici",
+  Roger: "Rahat, gündelik, tok",
+  Charlie: "Derin, kendinden emin, enerjik",
+  George: "Sıcak, sürükleyici anlatıcı",
+  Callum: "Boğuk, muzip",
+  Liam: "Enerjik, sosyal medya içerik üreticisi",
+  Will: "Rahat, iyimser",
+  Eric: "Akıcı, güvenilir",
+  Chris: "Sevimli, samimi",
+  Brian: "Derin, tok, rahatlatıcı",
+  Daniel: "Ağırbaşlı spiker",
+  Bill: "Bilge, olgun, dengeli",
+};
 function renderVoiceLabel() {
-  const d = voiceInfo[settings.voice]?.desc;
-  $("voiceLabel").textContent = d ? `${settings.voice} · ${d}` : settings.voice;
+  renderVoiceTags();
+  const d = VOICE_DESC_TR[settings.voice] || voiceInfo[settings.voice]?.desc;
+  $("voiceLabel").textContent = settings.voice;
+  $("voiceDesc").textContent = d || "";
 }
 const previewAudio = new Audio();
 const previewUrls = {};   // ad → blob URL (bir kez indirilir)
@@ -605,7 +645,7 @@ function markPlaying(name) {
   document.querySelectorAll("[data-voice]").forEach((b) => {
     const on = b.dataset.voice === name;
     b.classList.toggle("playing", on);
-    b.querySelector(".av").innerHTML = on ? svg("wave") : b.dataset.voice[0];
+    b.querySelector(".av").innerHTML = svg(on ? "pause" : "play");
   });
 }
 function stopPreview() { previewAudio.pause(); playingVoice = null; markPlaying(null); }
@@ -638,7 +678,7 @@ function setSetting(k, v) {
 const press = (el, on) => el.setAttribute("aria-pressed", on ? "true" : "false");
 
 function buildSettings() {
-  const voiceChip = (v) => `<button type="button" class="chip" data-voice="${v}"><span class="av">${v[0]}</span>${v}</button>`;
+  const voiceChip = (v) => `<button type="button" class="chip" data-voice="${v}" aria-label="${v} (dinle)"><span class="av">${svg("play")}</span>${v}</button>`;
   $("voicesF").innerHTML = VOICES_F.map(voiceChip).join("");
   $("voicesM").innerHTML = VOICES_M.map(voiceChip).join("");
   document.querySelectorAll("[data-voice]").forEach((b) => (b.onclick = () => { setSetting("voice", b.dataset.voice); playPreview(b.dataset.voice); }));
