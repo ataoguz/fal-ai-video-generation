@@ -285,6 +285,27 @@
   .icon-btn svg { width: 16px; height: 16px; }
   .icon-btn.up svg { transform: rotate(180deg); }
   .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 18px 8px; border: 1.5px dashed var(--line-2); border-radius: var(--r-md); }
+  .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .hist-head h1 { margin: 0; }
+  .hist { display: flex; flex-direction: column; gap: 10px; }
+  .hitem { border: 1px solid var(--line); border-radius: var(--r-md); background: #FBFAF8; padding: 10px; }
+  .hrow { display: flex; gap: 12px; align-items: flex-start; }
+  .hthumb { position: relative; width: 54px; height: 86px; border-radius: 9px; overflow: hidden; background: #2a2a2e; flex: none; border: 0; padding: 0; cursor: pointer; }
+  .hthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hthumb .ic { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0,0,0,.22); }
+  .hthumb .ic svg { width: 20px; height: 20px; }
+  .hmeta { flex: 1; min-width: 0; }
+  .hmeta p { margin: 0 0 4px; font-size: 14px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .hmeta small { display: block; color: var(--muted); font-size: 12.5px; }
+  .hbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .hbtns .btn { flex: 1 1 auto; padding-left: 8px; padding-right: 8px; }
+  .btn.sm { padding: 9px 12px; font-size: 13px; gap: 6px; }
+  .btn.sm svg { width: 15px; height: 15px; }
+  .hitem video { width: 100%; max-height: 60vh; border-radius: 10px; background: #000; margin-top: 10px; display: block; }
+  .hstatus { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
+  .hstatus.bad { color: var(--err); }
+  .hstatus:empty { display: none; }
+  @media (max-width: 420px) { .brand-name { display: none; } }
   .merge-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
 
   .fade { animation: fade .35s ease both; }
@@ -303,6 +324,7 @@
       <nav class="tabs" id="tabs" hidden>
         <button type="button" data-tab="studio" aria-pressed="true">Stüdyo</button>
         <button type="button" data-tab="merge" aria-pressed="false">Birleştir</button>
+        <button type="button" data-tab="history" aria-pressed="false">Geçmiş</button>
       </nav>
     </div>
   </header>
@@ -497,6 +519,17 @@
         <button id="mergeAgain" class="btn secondary wide">Klipleri düzenle</button>
       </div>
     </div>
+   </div>
+
+   <!-- Geçmiş sekmesi -->
+   <div id="historyTab" class="fade" hidden>
+    <div class="hist-head">
+      <h1>Geçmiş</h1>
+      <button id="histRefresh" class="btn secondary sm"><span data-icon="refresh"></span>Yenile</button>
+    </div>
+    <p class="lead" id="histLead">Son 90 günde ürettiğin videolar, fal.ai hesabından.</p>
+    <div class="hist" id="histList"></div>
+    <p class="hint" style="text-align:center">Altyazı indirirken bu cihazda yeniden basılır: ücretsiz, video süresi kadar sürer.</p>
    </div>
   </section>
 
@@ -1029,7 +1062,7 @@ $("text").oninput = renderEstimate;
 async function falFetch(url, opts = {}) {
   const r = await fetch(url, { ...opts, headers: { Authorization: "Key " + getKey(), ...(opts.headers || {}) } });
   if (!r.ok) {
-    let detail = ""; try { detail = JSON.stringify((await r.json()).detail ?? ""); } catch {}
+    let detail = ""; try { const j = await r.json(); detail = j.error?.message || JSON.stringify(j.detail ?? ""); } catch {}
     if (r.status === 401 || r.status === 403) throw new Error("fal.ai anahtarı geçersiz (" + r.status + "). Anahtarı silip yeniden gir.");
     throw new Error("fal.ai hatası " + r.status + (detail ? ": " + detail : ""));
   }
@@ -1042,6 +1075,7 @@ async function submit(model, input) {
   });
   return { status_url: j.status_url, response_url: j.response_url };
 }
+const fileStamp = (d = new Date()) => { const z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}`; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Test modu: sıradaki/işleniyor durumlarını taklit eder, sonra örnek sonucu döndürür
 async function fakeResult(req, label, onStatus = setStatus) {
@@ -1381,7 +1415,7 @@ function showResult(rawBlob, capBlob) {
   const capUrl = URL.createObjectURL(capBlob), rawUrl = URL.createObjectURL(rawBlob);
   lastUrls = [capUrl, rawUrl];
   const ext = capBlob.type.includes("mp4") ? "mp4" : "webm";
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+  const stamp = fileStamp();
   $("out").src = capUrl;
   $("dlCap").href = capUrl; $("dlCap").download = `video_altyazili_${stamp}.${ext}`;
   $("dlRaw").href = rawUrl; $("dlRaw").download = `video_altyazisiz_${stamp}.mp4`;
@@ -1394,9 +1428,12 @@ function showResult(rawBlob, capBlob) {
 function setTab(t) {
   $("studioTab").hidden = t !== "studio";
   $("mergeTab").hidden = t !== "merge";
+  $("historyTab").hidden = t !== "history";
   document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === t)));
   stopPreview(); $("reviewAudio").pause(); $("out").pause(); $("mergeOut").pause();
+  document.querySelectorAll("#histList video").forEach((v) => v.pause());
   window.scrollTo({ top: 0 });
+  if (t === "history") loadHistory();
 }
 document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 
@@ -1487,7 +1524,7 @@ $("mergeGo").onclick = async () => {
     const ext = out.type.includes("mp4") ? "mp4" : "webm";
     $("mergeOut").src = mergeUrl;
     $("mergeDl").href = mergeUrl;
-    $("mergeDl").download = `birlesik_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.${ext}`;
+    $("mergeDl").download = `birlesik_${fileStamp()}.${ext}`;
     mergeView("result");
   } catch (err) {
     console.error(err);
@@ -1553,6 +1590,178 @@ async function mergeClips(list, fade, onProgress) {
   stream.getTracks().forEach((t) => t.stop());
   ac.close();
   return new Blob(chunks, { type: mime.split(";")[0] });
+}
+
+// ---- Geçmiş (fal.ai istek geçmişinden, her açılışta güncel) ----
+const HIST_DAYS = 89;   // fal en fazla 90 günlük aralık veriyor
+const HIST_PAGE = 20;   // video kayıtları görseli gömülü taşıyabiliyor (~0,7 MB): 20'şer yükle
+let hist = [], histBusy = false, histLoading = false, histCursor = null, ttsByAudio = new Map();
+const capCache = new Map();   // request_id → altyazılı blob (aynı oturumda tekrar basmamak için)
+let histStart = "";
+async function falRequests(endpoints, { pages = 1, limit = 100, cursor = null } = {}) {
+  const out = [];
+  for (let i = 0; i < pages; i++) {
+    const q = new URLSearchParams({ endpoint_id: endpoints.join(","), start: histStart, status: "success", expand: "payloads", limit: String(limit) });
+    if (cursor) q.set("cursor", cursor);
+    const j = await falFetch("https://api.fal.ai/v1/models/requests/by-endpoint?" + q);
+    out.push(...(j.items || []));
+    cursor = j.has_more ? j.next_cursor : null;
+    if (!cursor) break;
+  }
+  return { items: out, cursor };
+}
+async function fakeHistory() {   // test modu: örnek klipten iki kayıt
+  await sleep(500);
+  const ses = await (await fetch("test/ses.json")).json();
+  const vid = new URL("test/video.mp4", location.href).href, img = await getImageDataURL(null);
+  const now = Date.now();
+  const mk = (id, ago, ep) => ({ request_id: id, endpoint_id: ep, ended_at: new Date(now - ago).toISOString(),
+    json_input: { image_url: img, audio_url: "test-ses-" + id, prompt: DEFAULT_SETTINGS.prompt },
+    json_output: { video: { url: vid }, duration: 4.95 } });
+  return {
+    videos: [mk("t1", 36e5, VIDEO_MODELS.standard.endpoint), mk("t2", 2 * 864e5, VIDEO_MODELS.pro.endpoint)],
+    tts: ["t1", "t2"].map((id) => ({ json_input: { text: "Köyden gelen taze sütü kaynatmadan içiyorsan, bunu mutlaka bilmen lazım.", voice: "Sarah" },
+                                     json_output: { ...ses, audio: { url: "test-ses-" + id } } })),
+  };
+}
+function toHist(r) {
+  const inp = r.json_input || {}, out = r.json_output || {};
+  const t = ttsByAudio.get(inp.audio_url) || {};
+  const model = Object.values(VIDEO_MODELS).find((m) => m.endpoint === r.endpoint_id) || VIDEO_MODELS.standard;
+  return { id: r.request_id, date: r.ended_at || r.started_at, videoUrl: out.video?.url, duration: out.duration ?? out.video?.duration,
+           model, image: typeof inp.image_url === "string" ? inp.image_url : "", text: t.text || "", timestamps: t.timestamps || null };
+}
+async function loadHistory(more = false) {
+  if (histLoading) return;
+  if (histBusy && !more) { renderHistory(); return; }   // altyazı basılırken listeyi bozma
+  histLoading = true;
+  $("histRefresh").disabled = true; if ($("histMore")) $("histMore").disabled = true;
+  if (!hist.length) $("histList").innerHTML = `<div class="empty">Yükleniyor…</div>`;
+  try {
+    let videos;
+    if (TEST_MODE) {
+      const f = await fakeHistory();
+      ttsByAudio = new Map(); f.tts.forEach((r) => ttsByAudio.set(r.json_output.audio.url, { text: r.json_input.text, timestamps: r.json_output.timestamps }));
+      videos = { items: f.videos, cursor: null };
+    } else {
+      if (!more) histStart = new Date(Date.now() - HIST_DAYS * 864e5).toISOString();
+      const vEnd = Object.values(VIDEO_MODELS).map((m) => m.endpoint);
+      let tts;
+      [videos, tts] = await Promise.all([
+        falRequests(vEnd, { limit: HIST_PAGE, cursor: more ? histCursor : null }),
+        more ? null : falRequests([TTS_MODEL], { pages: 5 }),
+      ]);
+      if (tts) {
+        ttsByAudio = new Map();
+        for (const r of tts.items) {
+          const url = r.json_output?.audio?.url;
+          if (url) ttsByAudio.set(url, { text: r.json_input?.text || "", timestamps: r.json_output?.timestamps });
+        }
+      }
+    }
+    const job = loadJob();   // yedek: bu cihazdaki son iş
+    if (job?.tts?.audioUrl && !ttsByAudio.has(job.tts.audioUrl)) ttsByAudio.set(job.tts.audioUrl, { text: job.text, timestamps: job.tts.timestamps });
+    histCursor = videos.cursor;
+    const items = videos.items.map(toHist).filter((h) => h.videoUrl);
+    hist = (more ? [...hist, ...items] : items).sort((a, b) => new Date(b.date) - new Date(a.date));
+    renderHistory();
+  } catch (err) {
+    console.error(err);
+    if (more) toast("Daha eski videolar alınamadı: " + (err?.message || err));
+    else $("histList").innerHTML = `<div class="empty">Geçmiş alınamadı: ${esc(err?.message || err)}</div>`;
+  } finally {
+    histLoading = false; $("histRefresh").disabled = false; if ($("histMore")) $("histMore").disabled = false;
+  }
+}
+$("histRefresh").onclick = () => loadHistory();
+function fmtDate(iso) {
+  const d = new Date(iso); if (isNaN(d)) return "";
+  return d.toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+function renderHistory() {
+  const list = $("histList");
+  if (!hist.length) {
+    list.innerHTML = `<div class="empty">Son 90 günde üretilmiş video yok. Stüdyo'da ürettiğin videolar burada görünür.</div>`;
+    return;
+  }
+  list.innerHTML = hist.map((h, i) => `
+    <div class="hitem" data-i="${i}">
+      <div class="hrow">
+        <button type="button" class="hthumb" data-play="${i}" aria-label="İzle">${h.image ? `<img src="${esc(h.image)}" alt="" loading="lazy">` : ""}<span class="ic">${svg("play")}</span></button>
+        <div class="hmeta">
+          <p>${h.text ? "“" + esc(h.text) + "”" : "<i>Replik bulunamadı</i>"}</p>
+          <small>${fmtDate(h.date)}${h.duration ? " · " + fmtSec(+h.duration) : ""} · ${h.model.label} ${h.model.res}</small>
+        </div>
+      </div>
+      <div class="hbtns">
+        <button type="button" class="btn primary sm" data-cap="${i}" ${h.timestamps ? "" : "disabled"}>${svg("download")}Altyazılı</button>
+        <button type="button" class="btn secondary sm" data-raw="${i}">${svg("download")}Altyazısız</button>
+        <button type="button" class="btn secondary sm" data-merge="${i}" ${h.timestamps ? "" : "disabled"}>${svg("layers")}Birleştir'e</button>
+      </div>
+      <p class="hstatus" id="hs${i}">${h.timestamps ? "" : "Altyazı zamanlaması bulunamadı; sadece altyazısız indirilebilir."}</p>
+    </div>`).join("") + (histCursor ? `<button type="button" id="histMore" class="btn secondary block">Daha eskiler</button>` : "");
+  if (histCursor) $("histMore").onclick = () => loadHistory(true);
+  list.querySelectorAll("[data-play]").forEach((b) => (b.onclick = () => togglePlay(+b.dataset.play)));
+  list.querySelectorAll("[data-cap]").forEach((b) => (b.onclick = () => histAction(+b.dataset.cap, "cap")));
+  list.querySelectorAll("[data-raw]").forEach((b) => (b.onclick = () => histAction(+b.dataset.raw, "raw")));
+  list.querySelectorAll("[data-merge]").forEach((b) => (b.onclick = () => histAction(+b.dataset.merge, "merge")));
+  setHistBusyUI();
+}
+function setHistBusyUI() {
+  $("histList").querySelectorAll(".hbtns button").forEach((b) => {
+    const i = +(b.dataset.cap ?? b.dataset.raw ?? b.dataset.merge);
+    b.disabled = histBusy || ((b.dataset.cap != null || b.dataset.merge != null) && !hist[i]?.timestamps);
+  });
+}
+function togglePlay(i) {
+  const item = $("histList").querySelector(`.hitem[data-i="${i}"]`);
+  const old = item.querySelector("video");
+  if (old) { old.pause(); old.remove(); return; }
+  const v = document.createElement("video");
+  v.controls = true; v.playsInline = true; v.src = hist[i].videoUrl;
+  v.onerror = () => { v.remove(); hstat(i, "Video fal.ai'da artık yok ya da açılamadı.", true); };
+  item.querySelector(".hrow").after(v);
+  v.play().catch(() => {});
+}
+function hstat(i, msg, bad = false) { const el = $("hs" + i); if (el) { el.textContent = msg; el.classList.toggle("bad", bad); } }
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+async function histAction(i, kind) {
+  if (histBusy) return;
+  const h = hist[i];
+  histBusy = true; setHistBusyUI();
+  let wake = null; try { wake = await navigator.wakeLock?.request("screen"); } catch {}
+  const stamp = fileStamp(new Date(h.date));
+  try {
+    let capBlob = kind !== "raw" ? capCache.get(h.id) : null, rawBlob = null;
+    if (!capBlob) {
+      hstat(i, "Video indiriliyor…");
+      const r = await fetch(h.videoUrl);
+      if (!r.ok) throw new Error(r.status === 404 || r.status === 403 ? "Video fal.ai'da artık yok." : "Video indirilemedi (" + r.status + ").");
+      rawBlob = await r.blob();
+    }
+    if (kind === "raw") { saveBlob(rawBlob, `video_altyazisiz_${stamp}.mp4`); hstat(i, "İndirildi."); return; }
+    if (!capBlob) {
+      capBlob = await burnCaptions(rawBlob, wordsFromTimestamps(h.timestamps), (p) => hstat(i, `Altyazı basılıyor · %${Math.round(p * 100)}`));
+      capCache.set(h.id, capBlob);
+    }
+    const ext = capBlob.type.includes("mp4") ? "mp4" : "webm";
+    if (kind === "cap") { saveBlob(capBlob, `video_altyazili_${stamp}.${ext}`); hstat(i, "İndirildi."); }
+    else {
+      await addClips([{ blob: capBlob, name: h.text ? h.text.slice(0, 40) : `Video ${fmtDate(h.date)}` }]);
+      hstat(i, "Birleştir'e eklendi.");
+      toast("Birleştir'e eklendi. Birleştir sekmesinden sıralayabilirsin.");
+    }
+  } catch (err) {
+    console.error(err);
+    hstat(i, err?.message || String(err), true);
+  } finally {
+    histBusy = false; setHistBusyUI();
+    try { await wake?.release(); } catch {}
+  }
 }
 
 // ---- Başlat ----
