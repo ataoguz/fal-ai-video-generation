@@ -39,6 +39,11 @@
   [hidden] { display: none !important; }
 
   /* ---- Üst bar ---- */
+  .balance-row { display: flex; justify-content: flex-end; margin: -18px 2px 18px; }
+  .balance { appearance: none; border: 0; background: #fff; border-radius: 999px; padding: 6px 12px; font: 500 13px/1 var(--sans); color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 1px 3px rgba(23,22,26,.08); }
+  .balance svg { width: 15px; height: 15px; }
+  .balance b { color: var(--ink); font-weight: 600; }
+  .balance.low b { color: var(--err); }
   .top { display: flex; align-items: center; justify-content: space-between; margin: 6px 2px 26px; }
   .brand { display: flex; align-items: center; gap: 10px; }
   .mark { width: 30px; height: 30px; border-radius: 9px; background: var(--ink); color: #fff; display: grid; place-items: center; }
@@ -288,6 +293,7 @@
   .icon-btn.up svg { transform: rotate(180deg); }
   .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 18px 8px; border: 1.5px dashed var(--line-2); border-radius: var(--r-md); }
   #charCount.warn { color: var(--err); }
+  #histCost { white-space: pre-line; }
   .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
   .hist-head h1 { margin: 0; }
   .hist { display: flex; flex-direction: column; gap: 10px; }
@@ -307,6 +313,7 @@
   .hprev { position: relative; margin: 10px auto 0; width: 100%; border-radius: 10px; overflow: hidden; background: #000; }
   .hprev video { width: 100%; height: auto; display: block; }
   .hprev canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .hcost { color: var(--ink); font-weight: 600; }
   .hstatus { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
   .hstatus.bad { color: var(--err); }
   .hstatus:empty { display: none; }
@@ -333,6 +340,9 @@
       </nav>
     </div>
   </header>
+  <div class="balance-row" id="balanceRow" hidden>
+    <button type="button" class="balance" id="balanceBtn" title="Yenilemek için dokun"><span data-icon="wallet"></span>Bakiye <b id="balance"></b></button>
+  </div>
   <div id="testNote" class="note" style="margin:-10px 0 18px" hidden><span data-icon="info"></span><span>Test modu: fal.ai'a üretim isteği gitmez, ücret alınmaz. Ses ve video, hazır örnekten (çiğ süt klibi) gelir; replik ne olursa olsun aynı örnek kullanılır.</span></div>
 
   <div id="iosTip" class="note" style="margin:-10px 0 18px" hidden><span data-icon="info"></span><span>iPhone ipucu: Bu sayfayı Safari'de Paylaş → <b>Ana Ekrana Ekle</b> ile ekleyip oradan aç. Safari'de 7 gün girilmezse kayıtlı anahtar, görsel ve mekanlar silinebilir. Ana ekrandan ilk açışta anahtarı ve görseli bir kez daha girmen gerekir. <button id="iosTipOk" class="link" style="color:inherit;text-decoration:underline">Anladım</button></span></div>
@@ -541,6 +551,7 @@
     <p class="lead" id="histLead">Son 90 günde ürettiğin videolar, fal.ai hesabından.</p>
     <p class="err" id="histWarn" style="margin:-10px 2px 14px"></p>
     <div class="hist" id="histList"></div>
+    <p class="hint" id="histCost" style="text-align:center"></p>
     <p class="hint" style="text-align:center">Altyazı indirirken bu cihazda yeniden basılır: ücretsiz, video süresi kadar sürer.</p>
    </div>
   </section>
@@ -630,6 +641,7 @@ const ICONS = {
   heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 12 5.5 5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   zap: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  wallet: '<path d="M19 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-4a2 2 0 0 0 0 4h4v2a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/><path d="M21 13v4"/>',
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -663,7 +675,8 @@ function showScreens() {
   $("app").hidden = !hasKey || !hasImg;
   $("keyForgetRow").hidden = !hasKey;
   $("tabs").hidden = !hasKey || !hasImg;
-  if (hasKey && hasImg) { refreshResume(); loadPreview(); }
+  if (!hasKey || !hasImg) $("balanceRow").hidden = true;
+  if (hasKey && hasImg) { refreshResume(); loadPreview(); loadBalance(); }
 }
 
 // ---- Anahtar ----
@@ -981,11 +994,15 @@ function currentSettings() {
 }
 
 // ---- Maliyet tahmini ----
+// fal video ücretini çıkan videonun süresinden alır; Kling videoyu sesten biraz uzun üretir
+// (6 Ara ölçümü: ses 3,55 sn → video 3,73 sn). Tahmin eksik kalmasın diye pay eklenir.
+const VIDEO_PAD_SEC = 0.3;
+const videoCostFor = (audioSecs, vm) => (audioSecs + VIDEO_PAD_SEC) * vm.pricePerSec;
 function estimate(text) {
   const chars = text.length;
   const secs = Math.max(1, chars / CHARS_PER_SEC);
   const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
-  const ttsCost = chars * ttsPerChar, videoCost = secs * vm.pricePerSec;
+  const ttsCost = chars * ttsPerChar, videoCost = videoCostFor(secs, vm);
   return { secs, ttsCost, videoCost, cost: ttsCost + videoCost };
 }
 const usd = (x, d = 2) => x > 0 && x < 0.01 ? "< $0.01" : "$" + x.toFixed(d);
@@ -1043,7 +1060,7 @@ function refreshPricing() {
   renderModelSeg(); renderSettings(); renderEstimate();
   pricingPromise = Promise.all([loadPrices(), loadFx()]).finally(() => {
     pricingReady = true;
-    renderModelSeg(); renderSettings(); renderEstimate(); renderReview();
+    renderModelSeg(); renderSettings(); renderEstimate(); renderReview(); renderBalance();
   });
   return pricingPromise;
 }
@@ -1204,11 +1221,11 @@ $("go").onclick = async () => {
   const ok = auto
     ? await ask({
         title: `Tahmini maliyet ${both(e.cost)}`,
-        body: `${long}Ses ve video arka arkaya üretilecek.\nYaklaşık ${Math.round(e.secs)} saniyelik video · ${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}`,
+        body: `${long}Ses ve video arka arkaya üretilecek.\nYaklaşık ${Math.round(e.secs)} saniyelik video · ${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}${balanceLine(e.cost)}`,
         ok: "Üret" })
     : await ask({
         title: `Önce ses: ${both(e.ttsCost)}`,
-        body: `${long}Ses gelince dinleyip kesin video maliyetini göreceksin (tahmini ${both(e.videoCost)}). Video, sen onaylarsan üretilir.\n\n${pricingNote()}`,
+        body: `${long}Ses gelince dinleyip kesin video maliyetini göreceksin (tahmini ${both(e.videoCost)}). Video, sen onaylarsan üretilir.\n\n${pricingNote()}${balanceLine(e.ttsCost)}`,
         ok: "Sesi üret" });
   if (!ok) return;
   const job = { text, settings: currentSettings(), sceneId: selectedSceneId(), autoVideo: auto, createdAt: Date.now() };
@@ -1249,7 +1266,7 @@ async function confirmRetry(job, step) {
   await pricingPromise;
   const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
   const secs = job.tts?.duration || audioSecsFromTimestamps(job.tts?.timestamps) || estimate(job.text).secs;
-  const cost = step === "tts" ? job.text.length * ttsPerChar : secs * vm.pricePerSec;
+  const cost = step === "tts" ? job.text.length * ttsPerChar : videoCostFor(secs, vm);
   const ok = await ask({ title: `${step === "tts" ? "Ses" : "Video"} yeniden üretilsin mi? (${both(cost)})`,
     body: "Önceki deneme fal.ai'da sonuç vermedi. Yeniden üretimde tekrar ücret alınabilir.", ok: "Yeniden üret" });
   if (ok) { delete job.retry; saveJob(job); }
@@ -1267,12 +1284,12 @@ function renderReview() {
   const job = reviewJob; if (!job) return;
   const secs = job.tts.duration || audioSecsFromTimestamps(job.tts.timestamps);
   const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
-  const cost = secs * vm.pricePerSec;
+  const cost = videoCostFor(secs, vm);
   $("reviewDur").textContent = secs.toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " sn";
   $("reviewCost").innerHTML = priceHTML(cost);
   $("approveCost").innerHTML = "· " + priceHTML(cost);
   $("reviewModel").innerHTML = Object.entries(VIDEO_MODELS).map(([k, m]) =>
-    `<button type="button" data-v="${k}" aria-pressed="${k === job.settings.model}">${m.label} · ${m.res}<small>${priceHTML(secs * m.pricePerSec)}</small></button>`).join("");
+    `<button type="button" data-v="${k}" aria-pressed="${k === job.settings.model}">${m.label} · ${m.res}<small>${priceHTML(videoCostFor(secs, m))}</small></button>`).join("");
   $("reviewModel").querySelectorAll("button").forEach((b) => (b.onclick = () => {
     job.settings.model = b.dataset.v; saveJob(job); renderReview();
   }));
@@ -1291,8 +1308,12 @@ function showReview(job) {
   renderReview();
   view("review");
 }
-$("approveVideo").onclick = () => {
+$("approveVideo").onclick = async () => {
   const job = reviewJob; if (!job) return;
+  const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
+  const cost = videoCostFor(job.tts.duration || audioSecsFromTimestamps(job.tts.timestamps), vm);
+  if (balanceUsd != null && balanceUsd < cost &&
+      !await ask({ title: "Bakiye yetmeyebilir", body: `fal.ai bakiyen ${both(balanceUsd)}, video tahmini ${both(cost)}. Bakiye yetmezse fal.ai isteği reddeder.\nfal.ai hesabına kredi yükleyip tekrar deneyebilirsin.`, ok: "Yine de dene" })) return;
   job.videoApproved = true; saveJob(job);
   run(job);
 };
@@ -1432,6 +1453,7 @@ async function runInner(job) {
     busy = false;
     try { await wake?.release(); } catch {}
     refreshResume();
+    loadBalance();
   }
 }
 
@@ -1775,7 +1797,7 @@ function toHist(r) {
   const t = ttsByAudio.get(inp.audio_url) || {};
   const model = Object.values(VIDEO_MODELS).find((m) => m.endpoint === r.endpoint_id) || VIDEO_MODELS.standard;
   return { id: r.request_id, date: r.ended_at || r.started_at, videoUrl: out.video?.url, duration: out.duration ?? out.video?.duration,
-           model, image: typeof inp.image_url === "string" ? inp.image_url : "", text: t.text || "", timestamps: t.timestamps || null };
+           model, image: typeof inp.image_url === "string" ? inp.image_url : "", text: t.text || "", timestamps: t.timestamps || null, ttsId: t.id || null };
 }
 async function loadHistory(more = false) {
   if (histLoading) return;
@@ -1787,7 +1809,7 @@ async function loadHistory(more = false) {
     let videos;
     if (TEST_MODE) {
       const f = await fakeHistory();
-      ttsByAudio = new Map(); f.tts.forEach((r) => ttsByAudio.set(r.json_output.audio.url, { text: r.json_input.text, timestamps: r.json_output.timestamps }));
+      ttsByAudio = new Map(); f.tts.forEach((r) => ttsByAudio.set(r.json_output.audio.url, { id: "ses-" + r.json_output.audio.url, text: r.json_input.text, timestamps: r.json_output.timestamps }));
       videos = { items: f.videos, cursor: null };
     } else {
       if (!more) histStart = new Date(Date.now() - HIST_DAYS * 864e5).toISOString();
@@ -1802,7 +1824,7 @@ async function loadHistory(more = false) {
         ttsByAudio = new Map();
         for (const r of tts.items) {
           const url = r.json_output?.audio?.url;
-          if (url) ttsByAudio.set(url, { text: r.json_input?.text || "", timestamps: r.json_output?.timestamps });
+          if (url) ttsByAudio.set(url, { id: r.request_id, text: r.json_input?.text || "", timestamps: r.json_output?.timestamps });
         }
       }
     }
@@ -1812,6 +1834,7 @@ async function loadHistory(more = false) {
     const items = videos.items.map(toHist).filter((h) => h.videoUrl);
     hist = (more ? [...hist, ...items] : items).sort((a, b) => new Date(b.date) - new Date(a.date));
     renderHistory();
+    loadCosts();
   } catch (err) {
     console.error(err);
     if (more) toast("Daha eski videolar alınamadı: " + errText(err));
@@ -1838,6 +1861,7 @@ function renderHistory() {
         <div class="hmeta">
           <p>${h.text ? "“" + esc(h.text) + "”" : "<i>Replik bulunamadı</i>"}</p>
           <small>${fmtDate(h.date)}${h.duration ? " · " + fmtSec(+h.duration) : ""} · ${h.model.label} ${h.model.res}</small>
+          <small>Maliyet: <span class="hcost" id="hc${i}">${costHTML(h)}</span></small>
         </div>
       </div>
       <div class="hbtns">
@@ -1935,6 +1959,97 @@ async function histAction(i, kind) {
     try { await wake?.release(); } catch {}
   }
 }
+
+// ---- Gerçek maliyetler (fal Billing Events; FULL ya da BILLING yetkili anahtar gerekir) ----
+// Her video için video + ses isteğinin faturalanan tutarı (indirimler düşülmüş). Alınamazsa tahmini (≈) gösterilir.
+const estVideo = (h) => (+h.duration || 0) * h.model.pricePerSec;
+const estTts = (h) => (h.text || "").length * ttsPerChar;
+function costHTML(h) {
+  const c = h.cost;
+  if (!c) return '<span class="skel" aria-label="Yükleniyor"></span>';
+  return (c.real ? "" : "≈ ") + both(c.usd) + (c.hasTts ? "" : " (sadece video)");
+}
+async function loadCosts() {
+  const items = hist.filter((h) => !h.cost);
+  if (!items.length) return renderCostNote();
+  await pricingPromise;
+  const ids = [];
+  items.forEach((h) => { ids.push(h.id); if (h.ttsId) ids.push(h.ttsId); });
+  let events = null, note = "";
+  try {
+    if (TEST_MODE) {   // test modu: tahminden %5 fazla "gerçek" tutar
+      await sleep(300);
+      events = items.flatMap((h) => [{ request_id: h.id, cost_total: estVideo(h) * 1.05 }, ...(h.ttsId ? [{ request_id: h.ttsId, cost_total: estTts(h) }] : [])]);
+    } else {
+      events = [];
+      for (let i = 0; i < ids.length; i += 40) {
+        // endpoint_id: model kısıtlamalı anahtarlarda zorunlu
+        const q = new URLSearchParams({ start: histStart, endpoint_id: [TTS_MODEL, ...Object.values(VIDEO_MODELS).map((m) => m.endpoint)].join(","),
+                                        request_id: ids.slice(i, i + 40).join(","), limit: "200" });
+        const j = await falFetch("https://api.fal.ai/v1/models/billing-events?" + q);
+        events.push(...(j.billing_events || []));
+      }
+    }
+  } catch (err) {
+    console.warn("Gerçek maliyetler alınamadı:", err);
+    note = err instanceof FalError && (err.status === 401 || err.status === 403)
+      ? "≈ işaretli tutarlar tahmini. Gerçek tutarlar için FULL yetkili fal.ai anahtarı gerekir."
+      : `Gerçek tutarlar alınamadı (${errText(err).replace(/\.+$/, "")}); ≈ işaretliler tahmini.`;
+  }
+  const paid = new Map();   // bir istek birden çok fatura satırı olabilir: topla
+  for (const e of events || []) paid.set(e.request_id, (paid.get(e.request_id) || 0) + (+e.cost_total || 0));
+  for (const h of items) {
+    const v = paid.get(h.id), t = h.ttsId ? paid.get(h.ttsId) : undefined;
+    const hasTts = !!h.ttsId;
+    h.cost = { usd: (v ?? estVideo(h)) + (hasTts ? (t ?? estTts(h)) : 0), real: v !== undefined && (!hasTts || t !== undefined), hasTts };
+  }
+  if (!note && events && hist.some((h) => h.cost && !h.cost.real)) note = "≈ işaretlilerin faturası fal.ai'da henüz oluşmamış; tahmini gösteriliyor.";
+  costNoteText = note;
+  hist.forEach((h, i) => { const el = $("hc" + i); if (el) el.innerHTML = costHTML(h); });
+  renderCostNote();
+}
+let costNoteText = "";
+function renderCostNote() {
+  const done = hist.filter((h) => h.cost);
+  if (!hist.length || done.length < hist.length) { $("histCost").textContent = costNoteText; return; }
+  const sum = done.reduce((x, h) => x + h.cost.usd, 0), approx = done.some((h) => !h.cost.real);
+  $("histCost").textContent = `Listelenen ${done.length} videonun toplamı: ${approx ? "≈ " : ""}${both(sum)}` + (costNoteText ? "\n" + costNoteText : "");
+}
+
+// ---- Hesap bakiyesi (fal Account Billing; Usage Read izni gerekir) ----
+let balanceUsd = null, balanceRaw = null, balanceBusy = false;
+// Kur yüklenince de çağrılır (TL'ye çevirmek için)
+function renderBalance() {
+  const cr = balanceRaw; if (!cr) return;
+  const el = $("balance");
+  if (cr.currency === "USD") el.innerHTML = priceHTML(cr.current_balance);
+  else el.textContent = cr.current_balance.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + " " + cr.currency;
+  const low = balanceUsd != null && balanceUsd < 1;
+  $("balanceBtn").classList.toggle("low", low);
+  $("balanceBtn").title = (low ? "Bakiye azaldı: fal.ai hesabına kredi yükle. " : "") + "Yenilemek için dokun";
+  $("balanceRow").hidden = false;
+}
+async function loadBalance() {
+  if (balanceBusy || !getKey()) return;
+  balanceBusy = true;
+  const row = $("balanceRow"), el = $("balance");
+  if (balanceUsd == null) { row.hidden = false; el.innerHTML = '<span class="skel" aria-label="Yükleniyor"></span>'; }
+  try {
+    let cr;
+    if (TEST_MODE) { await sleep(300); cr = { current_balance: 24.5, currency: "USD" }; }
+    else cr = (await falFetch("https://api.fal.ai/v1/account/billing?expand=credits")).credits;
+    if (!cr || typeof cr.current_balance !== "number") throw new Error("bakiye bilgisi gelmedi");
+    balanceRaw = cr; balanceUsd = cr.currency === "USD" ? cr.current_balance : null;
+    renderBalance();
+  } catch (err) {
+    console.warn("Bakiye alınamadı:", err);
+    if (err instanceof FalError && (err.status === 401 || err.status === 403)) { row.hidden = true; balanceUsd = null; balanceRaw = null; }   // anahtarın izni yok: gösterme
+    else if (balanceUsd == null) { el.textContent = "alınamadı"; row.hidden = false; }
+  } finally { balanceBusy = false; }
+}
+$("balanceBtn").onclick = () => loadBalance();
+const balanceLine = (cost) => balanceUsd == null ? ""
+  : `\nBakiye: ${both(balanceUsd)}` + (balanceUsd < cost ? " (bu üretim için yetmeyebilir!)" : "");
 
 // ---- Başlat ----
 if (TEST_MODE) { $("testBadge").hidden = false; $("testNote").hidden = false; }
