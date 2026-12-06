@@ -401,7 +401,7 @@
       <p class="eyebrow">Yeni mekan · Nano Banana</p>
       <h2 class="review-title">Karakter nerede olsun?</h2>
       <textarea id="sceneDesc" placeholder="Örn. Ferah, aydınlık bir mutfakta; tezgâhta cam bir süt şişesi var."></textarea>
-      <p class="hint">Karakter ana görseldeki haliyle (yüz, saç, önlük) korunur. Kadraj belden yukarı ve dikey olur.</p>
+      <p class="hint">Ne yazarsan o olur: mekan, karakterin boyutu ve kadrajı, duruşu, elindekiler. Örn. “uzaktan çekim, karakter küçük, mekan geniş görünsün”. Karakterin yüzü, saçı ve önlüğü ana görseldeki gibi kalır; görsel dikey olur.<br><b>Not:</b> Karakter çok küçük olursa videoda dudak hareketi zor seçilir.</p>
       <div id="sceneWork" hidden>
         <div class="bar indet"><i></i></div>
         <p id="sceneStatus" class="status"></p>
@@ -657,10 +657,9 @@ function scenePrompt(desc) {
   return [
     "Use the provided image as the exact character reference.",
     "Keep the SAME character: identical face, hair, skin tone, body proportions, outfit (white lab coat over a navy t-shirt) and the same Pixar-style 3D animated look.",
-    `Place her in this setting (described in Turkish): "${desc}".`,
-    "Composition: vertical 9:16 frame, waist-up medium shot, the character centered and filling about half of the frame height.",
-    "She faces the camera directly; her face is clearly visible and well lit, mouth closed, calm friendly expression, eyes looking into the camera.",
-    "Lighting and colors match the setting. The background is slightly softer than the character.",
+    // Kadraj, boyut, duruş ve mekan tamamen kullanıcının tarifinden gelir (sabit kadraj yok)
+    `Follow this description exactly, including the setting, framing, shot distance, the character's size in the frame, pose and any objects (written in Turkish): "${desc}".`,
+    "Vertical 9:16 image.",
     "No text, no captions, no logos, no watermark.",
   ].join(" ");
 }
