@@ -115,8 +115,8 @@
   .scene .del svg { width: 13px; height: 13px; }
   .scene[aria-pressed="false"] .del { display: none; }
   .video-model-label { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
-  .scene-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  #sceneDesc { min-height: 96px; }
+  .scene-hint { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+  .scene-hint a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
   .character-card { padding: 12px; }
   .character { display: flex; align-items: center; gap: 14px; padding: 0 2px 0 0; }
   .model-seg { margin-top: 12px; }
@@ -321,6 +321,7 @@
           <label class="link" for="imgInput"><span data-icon="refresh"></span>Karakteri değiştir</label>
         </div>
         <div class="scene-strip" id="sceneStrip"></div>
+        <p class="scene-hint">Mekan görsellerini <a href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini'de</a> ana görselden üretip “Görsel yükle” ile ekleyebilirsin.</p>
         <p class="video-model-label" id="modelSummary"></p>
         <div class="seg model-seg" id="segModel"></div>
       </div>
@@ -396,28 +397,6 @@
       <button id="backFromErr" class="btn secondary block" style="margin-top:14px" hidden>Geri dön</button>
     </div>
 
-    <!-- Yeni mekan -->
-    <div id="sceneBox" class="card fade" hidden>
-      <p class="eyebrow">Yeni mekan · Nano Banana</p>
-      <h2 class="review-title">Karakter nerede olsun?</h2>
-      <textarea id="sceneDesc" placeholder="Örn. Ferah, aydınlık bir mutfakta; tezgâhta cam bir süt şişesi var."></textarea>
-      <p class="hint">Ne yazarsan o olur: mekan, karakterin boyutu ve kadrajı, duruşu, elindekiler. Örn. “uzaktan çekim, karakter küçük, mekan geniş görünsün”. Karakterin yüzü, saçı ve önlüğü ana görseldeki gibi kalır; görsel dikey olur.<br><b>Not:</b> Karakter çok küçük olursa videoda dudak hareketi zor seçilir.</p>
-      <div id="sceneWork" hidden>
-        <div class="bar indet"><i></i></div>
-        <p id="sceneStatus" class="status"></p>
-      </div>
-      <div id="sceneResult" hidden style="margin-top:14px">
-        <div class="frame scene-frame"><img id="sceneImg" alt="Üretilen mekan"></div>
-        <input id="sceneNameInput" class="input" maxlength="40" placeholder="Mekan adı, örn. Mutfak">
-      </div>
-      <p id="sceneErr" class="err"></p>
-      <div class="actions" style="margin-top:14px">
-        <button id="sceneSave" class="btn primary wide" hidden><span data-icon="check"></span>Kaydet ve kullan</button>
-        <button id="sceneGen" class="btn primary wide"><span data-icon="sparkles"></span><span id="sceneGenLabel">Mekanı üret</span><span class="sub" id="sceneGenCost"></span></button>
-        <button id="sceneCancel" class="btn ghost wide">Vazgeç</button>
-      </div>
-    </div>
-
     <!-- Ses onayı -->
     <div id="reviewBox" class="card fade" hidden>
       <p class="eyebrow">Ses hazır</p>
@@ -453,6 +432,7 @@
   </div>
 
   <input id="imgInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+  <input id="sceneInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
 </main>
 
 <dialog id="dlg">
@@ -471,7 +451,6 @@
 
 // ---- Modeller ve fiyatlar ----
 const TTS_MODEL = "fal-ai/elevenlabs/tts/eleven-v3";
-const IMAGE_MODEL = { label: "Nano Banana", endpoint: "fal-ai/nano-banana/edit", pricePerImage: 0.0398 };
 const VIDEO_MODELS = {
   standard: { label: "Standard", res: "720p",  endpoint: "fal-ai/kling-video/ai-avatar/v2/standard", pricePerSec: 0.0562 },
   pro:      { label: "Pro",      res: "1080p", endpoint: "fal-ai/kling-video/ai-avatar/v2/pro",      pricePerSec: 0.115 },
@@ -495,7 +474,7 @@ const DEFAULT_SETTINGS = {
 // ?test → ücretsiz test modu: üretim istekleri taklit edilir (docs/test/ klasöründeki örnekle)
 const TEST_MODE = new URLSearchParams(location.search).has("test");
 const LS_KEY = "falKey", LS_JOB = TEST_MODE ? "test_sonIs" : "sonIs", LS_IMG = "ozelGorsel", LS_SETTINGS = "ayarlar", LS_AUTO = "otomatikVideo",
-      LS_SEL_SCENE = TEST_MODE ? "test_seciliMekan" : "seciliMekan", LS_SCENE_JOB = TEST_MODE ? "test_mekanIs" : "mekanIs";
+      LS_SEL_SCENE = TEST_MODE ? "test_seciliMekan" : "seciliMekan";
 const $ = (id) => document.getElementById(id);
 
 // ---- İkonlar (Lucide tarzı) ----
@@ -635,7 +614,7 @@ function renderScenes() {
     `<button type="button" class="scene" data-scene="${id}" aria-pressed="${(id || "") === (sel || "")}">` +
     `<span class="thumb"><img src="${src}" alt="">${extra}</span><span class="name">${esc(name)}</span></button>`;
   strip.innerHTML =
-    `<button type="button" class="scene add" id="sceneAdd"><span class="thumb">${svg("plus")}</span><span class="name">Yeni mekan</span></button>` +
+    `<label class="scene add" for="sceneInput" id="sceneAdd"><span class="thumb">${svg("upload")}</span><span class="name">Görsel yükle</span></label>` +
     tile("", "Sade", localStorage.getItem(LS_IMG) || "") +
     scenes.map((x) => tile(x.id, x.name, x.dataUrl, `<span class="del" data-del="${x.id}" title="Sil">${svg("trash")}</span>`)).join("");
   strip.querySelectorAll("[data-scene]").forEach((b) => (b.onclick = () => selectScene(b.dataset.scene || null)));
@@ -647,114 +626,10 @@ function renderScenes() {
     if (localStorage.getItem(LS_SEL_SCENE) === sc.id) localStorage.removeItem(LS_SEL_SCENE);
     renderScenes();
   }));
-  $("sceneAdd").onclick = openSceneCreator;
   const cur = scenes.find((x) => x.id === sel);
   $("sceneName").textContent = cur ? cur.name : "Sade (ana görsel)";
 }
 
-// ---- Yeni mekan üretimi (Nano Banana, her seferinde ANA görselden sıfırdan) ----
-function scenePrompt(desc) {
-  return [
-    "Use the provided image as the exact character reference.",
-    "Keep the SAME character: identical face, hair, skin tone, body proportions, outfit (white lab coat over a navy t-shirt) and the same Pixar-style 3D animated look.",
-    // Kadraj, boyut, duruş ve mekan tamamen kullanıcının tarifinden gelir (sabit kadraj yok)
-    `Follow this description exactly, including the setting, framing, shot distance, the character's size in the frame, pose and any objects (written in Turkish): "${desc}".`,
-    "Vertical 9:16 image.",
-    "No text, no captions, no logos, no watermark.",
-  ].join(" ");
-}
-const loadSceneJob = () => { try { return JSON.parse(localStorage.getItem(LS_SCENE_JOB)); } catch { return null; } };
-const saveSceneJob = (j) => j ? localStorage.setItem(LS_SCENE_JOB, JSON.stringify(j)) : localStorage.removeItem(LS_SCENE_JOB);
-let sceneBusy = false;
-function renderSceneBox() {
-  const sj = loadSceneJob();
-  const hasResult = !!sj?.resultUrl;
-  $("sceneWork").hidden = !sceneBusy;
-  $("sceneResult").hidden = !hasResult || sceneBusy;
-  $("sceneSave").hidden = !hasResult || sceneBusy;
-  $("sceneGen").disabled = sceneBusy; $("sceneDesc").disabled = sceneBusy;
-  $("sceneGenLabel").textContent = hasResult ? "Yeniden üret" : "Mekanı üret";
-  $("sceneGen").className = "btn wide " + (hasResult ? "secondary" : "primary");
-  $("sceneGenCost").innerHTML = "· " + priceHTML(IMAGE_MODEL.pricePerImage);
-  if (hasResult && $("sceneImg").dataset.src !== sj.resultUrl) { $("sceneImg").src = sj.resultUrl; $("sceneImg").dataset.src = sj.resultUrl; }
-}
-function openSceneCreator() {
-  const sj = loadSceneJob();
-  $("sceneErr").textContent = "";
-  if (sj) {
-    $("sceneDesc").value = sj.desc;
-    if (!$("sceneNameInput").value) $("sceneNameInput").value = defaultSceneName(sj.desc);
-  }
-  view("scene"); renderSceneBox();
-  if (sj && !sj.resultUrl && sj.req && !sceneBusy) runSceneJob(sj);   // yarım kalan üretimi sürdür (ücretsiz)
-}
-function defaultSceneName(desc) {
-  const w = desc.replace(/[.,;:!?]/g, " ").trim().split(/\s+/).slice(0, 3).join(" ");
-  return w ? w.charAt(0).toLocaleUpperCase("tr-TR") + w.slice(1) : "Mekan";
-}
-$("sceneGen").onclick = async () => {
-  const desc = $("sceneDesc").value.trim();
-  if (!desc) { $("sceneDesc").focus(); return; }
-  await pricingPromise;
-  const had = loadSceneJob()?.resultUrl;
-  if (!await ask({
-    title: `${had ? "Yeniden üret" : "Mekan görseli"}: ${both(IMAGE_MODEL.pricePerImage)}`,
-    body: `${IMAGE_MODEL.label} ile 1 görsel üretilecek, ana karakter görselinden sıfırdan.${had ? "\nŞu anki görsel kaydedilmediyse kaybolur." : ""}\n\n${pricingNote()}`,
-    ok: "Üret" })) return;
-  const sj = { desc, createdAt: Date.now() };
-  saveSceneJob(sj);
-  $("sceneNameInput").value = defaultSceneName(desc);
-  runSceneJob(sj);
-};
-async function runSceneJob(sj) {
-  if (sceneBusy) return;
-  sceneBusy = true; $("sceneErr").textContent = ""; renderSceneBox();
-  const st = (t) => ($("sceneStatus").textContent = t);
-  try {
-    if (!sj.req) {
-      st("İstek gönderiliyor…");
-      sj.req = await submit(IMAGE_MODEL.endpoint, {
-        prompt: scenePrompt(sj.desc), image_urls: [await getImageDataURL(null)],
-        num_images: 1, aspect_ratio: "9:16", output_format: "jpeg",
-      });
-      saveSceneJob(sj);
-    }
-    const r = await waitResult(sj.req, "Mekan", st);
-    const url = r?.images?.[0]?.url;
-    if (!url) throw new Error("Görsel gelmedi. " + (r?.description || ""));
-    sj.resultUrl = url; saveSceneJob(sj);
-  } catch (err) {
-    console.error(err);
-    $("sceneErr").textContent = "Bir sorun çıktı: " + (err?.message || err);
-    if (!sj.req) saveSceneJob(null);   // istek hiç gitmediyse yarım iş bırakma
-  } finally {
-    sceneBusy = false; renderSceneBox();
-  }
-}
-$("sceneSave").onclick = async () => {
-  const sj = loadSceneJob(); if (!sj?.resultUrl) return;
-  $("sceneSave").disabled = true; $("sceneErr").textContent = "";
-  try {
-    const blob = await (await fetch(sj.resultUrl)).blob();
-    const sc = { id: "m" + Date.now().toString(36), name: $("sceneNameInput").value.trim() || defaultSceneName(sj.desc),
-                 desc: sj.desc, dataUrl: await prepareImage(blob), createdAt: Date.now() };
-    await sceneDB.put(sc);
-    scenes.unshift(sc); saveSceneJob(null);
-    $("sceneDesc").value = ""; $("sceneNameInput").value = ""; delete $("sceneImg").dataset.src;
-    selectScene(sc.id);
-    view("compose");
-  } catch (err) {
-    console.error(err);
-    $("sceneErr").textContent = "Kaydedilemedi: " + (err?.message || err);
-  } finally { $("sceneSave").disabled = false; }
-};
-$("sceneCancel").onclick = async () => {
-  const sj = loadSceneJob();
-  if (sceneBusy) { notify("Üretim sürüyor", "Görsel gelince kaydedebilir ya da vazgeçebilirsin. Sayfadan çıkarsan, “Yeni mekan”a tekrar girince kaldığı yerden sürer."); return; }
-  if (sj?.resultUrl && !await ask({ title: "Görsel kaydedilmeden çıkılsın mı?", body: "Bu görsel için ödenen ücret geri gelmez.", ok: "Çık", danger: true })) return;
-  saveSceneJob(null); $("sceneDesc").value = ""; $("sceneNameInput").value = ""; $("sceneErr").textContent = "";
-  view("compose");
-};
 // Görseli gerekirse küçültüp JPEG'e çevirir (tarayıcı hafızasına sığsın diye).
 async function prepareImage(file) {
   const bmp = await createImageBitmap(file);
@@ -779,6 +654,21 @@ $("imgInput").onchange = async (ev) => {
     return;
   }
   showScreens();
+};
+
+// ---- Mekan görseli yükleme (Gemini'de üretilip buraya eklenir) ----
+$("sceneInput").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ""; if (!f) return;
+  try {
+    const name = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 40) || "Mekan";
+    const sc = { id: "m" + Date.now().toString(36), name, dataUrl: await prepareImage(f), createdAt: Date.now() };
+    await sceneDB.put(sc);
+    scenes.unshift(sc);
+    selectScene(sc.id);
+  } catch (err) {
+    console.error(err);
+    notify("Görsel eklenemedi", err?.message?.startsWith("Görsel") ? err.message : "Bu dosya açılamadı, JPEG ya da PNG bir görsel seç.");
+  }
 };
 
 // ---- Model ayarları ----
@@ -952,7 +842,6 @@ function applyPrices(list) {
   for (const p of list || []) {
     if (p.currency !== "USD" || !(p.unit_price >= 0)) continue;
     if (p.endpoint_id === TTS_MODEL && /^1000 char/i.test(p.unit)) { ttsPerChar = p.unit_price / 1000; n++; }
-    if (p.endpoint_id === IMAGE_MODEL.endpoint && /^image/i.test(p.unit)) { IMAGE_MODEL.pricePerImage = p.unit_price; n++; }
     for (const m of Object.values(VIDEO_MODELS))
       if (m.endpoint === p.endpoint_id && p.unit === "seconds") { m.pricePerSec = p.unit_price; n++; }
   }
@@ -963,7 +852,7 @@ async function loadPrices() {
   if (cached) return applyPrices(cached);
   if (!getKey()) return;
   try {
-    const q = [TTS_MODEL, IMAGE_MODEL.endpoint, ...Object.values(VIDEO_MODELS).map((m) => m.endpoint)]
+    const q = [TTS_MODEL, ...Object.values(VIDEO_MODELS).map((m) => m.endpoint)]
       .map((e) => "endpoint_id=" + encodeURIComponent(e)).join("&");
     const j = await falFetch("https://api.fal.ai/v1/models/pricing?" + q, { signal: withTimeout(6000) });
     applyPrices(j.prices);
@@ -987,7 +876,7 @@ function refreshPricing() {
   renderModelSeg(); renderSettings(); renderEstimate();
   pricingPromise = Promise.all([loadPrices(), loadFx()]).finally(() => {
     pricingReady = true;
-    renderModelSeg(); renderSettings(); renderEstimate(); renderReview(); renderSceneBox();
+    renderModelSeg(); renderSettings(); renderEstimate(); renderReview();
   });
   return pricingPromise;
 }
@@ -1040,7 +929,7 @@ async function submit(model, input) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Test modu: sıradaki/işleniyor durumlarını taklit eder, sonra örnek sonucu döndürür
 async function fakeResult(req, label, onStatus = setStatus) {
-  const total = req.test === TTS_MODEL ? 3 : req.test === IMAGE_MODEL.endpoint ? 4 : 8;
+  const total = req.test === TTS_MODEL ? 3 : 8;
   for (let i = 0; i < total; i++) {
     onStatus(i < 2 ? `${label}: sırada bekliyor (test) · ${i} sn` : `${label}: işleniyor (test) · ${i} sn`);
     await sleep(1000);
@@ -1050,7 +939,6 @@ async function fakeResult(req, label, onStatus = setStatus) {
     if (!r.ok) throw new Error("Test örneği bulunamadı (docs/test/ses.json).");
     return r.json();
   }
-  if (req.test === IMAGE_MODEL.endpoint) return { images: [{ url: new URL("test/mekan.jpg", location.href).href }] };
   return { video: { url: new URL("test/video.mp4", location.href).href } };
 }
 async function waitResult(req, label, onStatus = setStatus) {
@@ -1135,7 +1023,6 @@ function view(name) {
   $("progressBox").hidden = name !== "progress";
   $("resultBox").hidden = name !== "result";
   $("reviewBox").hidden = name !== "review";
-  $("sceneBox").hidden = name !== "scene";
   if (name !== "review") $("reviewAudio").pause();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
