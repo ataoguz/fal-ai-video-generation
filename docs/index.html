@@ -285,6 +285,7 @@
   .icon-btn svg { width: 16px; height: 16px; }
   .icon-btn.up svg { transform: rotate(180deg); }
   .empty { text-align: center; color: var(--muted); font-size: 14px; padding: 18px 8px; border: 1.5px dashed var(--line-2); border-radius: var(--r-md); }
+  #charCount.warn { color: var(--err); }
   .hist-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
   .hist-head h1 { margin: 0; }
   .hist { display: flex; flex-direction: column; gap: 10px; }
@@ -383,7 +384,7 @@
 
       <div class="card composer">
         <p class="eyebrow">Replik</p>
-        <textarea id="text" placeholder="Örn. Köyden gelen taze sütü kaynatmadan içiyorsan, bunu mutlaka bilmen lazım."></textarea>
+        <textarea id="text" maxlength="5000" placeholder="Örn. Köyden gelen taze sütü kaynatmadan içiyorsan, bunu mutlaka bilmen lazım."></textarea>
         <div class="composer-foot">
           <span id="charCount">0 karakter</span>
           <span id="estimate" class="pill" hidden><span data-icon="clock"></span><span id="estimateText"></span></span>
@@ -449,7 +450,10 @@
       <p id="status" class="status"></p>
       <p id="runErr" class="err"></p>
       <div class="note"><span data-icon="info"></span><span>Bu sekmeyi açık tut. Kapanırsa sayfayı tekrar aç ve “Devam et”e bas, ödeme ikinci kez alınmaz.</span></div>
-      <button id="backFromErr" class="btn secondary block" style="margin-top:14px" hidden>Geri dön</button>
+      <div class="actions" id="errActions" style="margin-top:14px" hidden>
+        <button id="retryRun" class="btn primary"><span data-icon="refresh"></span>Tekrar dene</button>
+        <button id="backFromErr" class="btn secondary">Geri dön</button>
+      </div>
     </div>
 
     <!-- Ses onayı -->
@@ -458,6 +462,7 @@
       <h2 class="review-title">Dinle, beğenirsen videoya geç</h2>
       <p id="reviewText"></p>
       <audio id="reviewAudio" controls preload="auto"></audio>
+      <p id="reviewWarn" class="err" style="margin:-6px 2px 12px"></p>
       <div class="review-stats">
         <div><small>Ses süresi</small><b id="reviewDur">…</b></div>
         <div><small>Video maliyeti</small><b id="reviewCost">…</b></div>
@@ -528,6 +533,7 @@
       <button id="histRefresh" class="btn secondary sm"><span data-icon="refresh"></span>Yenile</button>
     </div>
     <p class="lead" id="histLead">Son 90 günde ürettiğin videolar, fal.ai hesabından.</p>
+    <p class="err" id="histWarn" style="margin:-10px 2px 14px"></p>
     <div class="hist" id="histList"></div>
     <p class="hint" style="text-align:center">Altyazı indirirken bu cihazda yeniden basılır: ücretsiz, video süresi kadar sürer.</p>
    </div>
@@ -773,7 +779,8 @@ $("sceneInput").onchange = async (ev) => {
   try {
     const name = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 40) || "Mekan";
     const sc = { id: "m" + Date.now().toString(36), name, dataUrl: await prepareImage(f), createdAt: Date.now() };
-    await sceneDB.put(sc);
+    try { await sceneDB.put(sc); }
+    catch (err) { const e = new Error("Görsel kaydedilemedi: bu tarayıcı mekan görsellerini saklayamıyor (gizli sekme ya da dolu depolama olabilir). Normal bir sekmede dene."); e.cause = err; throw e; }
     scenes.unshift(sc);
     selectScene(sc.id);
   } catch (err) {
@@ -804,7 +811,10 @@ let copiedAt = 0;
 $("geminiLink").addEventListener("click", async (e) => {
   // Az önce kopyalandıysa (ör. sekme açılmadıysa ikinci dokunuş) normal link gibi davran
   if (Date.now() - copiedAt < 60000) return;
-  if (!navigator.clipboard?.write || !window.ClipboardItem || !localStorage.getItem(LS_IMG)) return;
+  if (!navigator.clipboard?.write || !window.ClipboardItem || !localStorage.getItem(LS_IMG)) {
+    toast("Bu tarayıcı görseli kopyalayamıyor. Gemini'de ataş simgesiyle ana görseli kendin ekle.");
+    return;
+  }
   e.preventDefault();
   try {
     // Safari için blob, Promise olarak ve tıklama anında verilmeli
@@ -897,7 +907,8 @@ previewAudio.onended = stopPreview;
 async function playPreview(name) {
   if (playingVoice === name) return stopPreview();
   stopPreview();
-  const info = voiceInfo[name]; if (!info) return;
+  const info = voiceInfo[name];
+  if (!info) { toast("Ses örnekleri şu an alınamıyor. Ses seçildi; örneği sonra dinleyebilirsin."); loadVoiceInfo(); return; }
   playingVoice = name; markPlaying(name);
   try {
     // Bazı örnekler text/plain türüyle geliyor; Safari'de de çalsın diye audio/mpeg olarak yeniden sarılır
@@ -911,6 +922,7 @@ async function playPreview(name) {
   } catch (err) {
     console.warn("Örnek çalınamadı:", err);
     delete previewUrls[name]; if (playingVoice === name) stopPreview();
+    toast("Ses örneği çalınamadı. İnternet bağlantını kontrol et.");
   }
 }
 function setSetting(k, v) {
@@ -970,7 +982,7 @@ function estimate(text) {
   const ttsCost = chars * ttsPerChar, videoCost = secs * vm.pricePerSec;
   return { secs, ttsCost, videoCost, cost: ttsCost + videoCost };
 }
-const usd = (x, d = 2) => "$" + x.toFixed(d);
+const usd = (x, d = 2) => x > 0 && x < 0.01 ? "< $0.01" : "$" + x.toFixed(d);
 const tl = (x) => new Intl.NumberFormat("tr-TR", { style: "currency", currency: "TRY", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(x * usdTry);
 // TL gösterilir; kur alınamazsa yedek olarak dolar
 const both = (x, d = 2) => usdTry ? tl(x) : usd(x, d);
@@ -1048,7 +1060,8 @@ $("autoVideo").onchange = () => { localStorage.setItem(LS_AUTO, autoVideo() ? "1
 
 function renderEstimate() {
   const t = $("text").value.trim();
-  $("charCount").textContent = `${t.length} karakter`;
+  $("charCount").textContent = t.length > 4000 ? `${t.length} / 5000 karakter` : `${t.length} karakter`;
+  $("charCount").classList.toggle("warn", t.length >= 5000 || estimate(t).secs > 90);
   $("estimate").hidden = !t;
   $("goCost").textContent = "";
   if (!t) return;
@@ -1059,14 +1072,50 @@ function renderEstimate() {
 $("text").oninput = renderEstimate;
 
 // ---- fal.ai kuyruğu ----
+const NET_MSG = "İnternet bağlantısı yok ya da kesildi.";
+class FalError extends Error { constructor(msg, status = 0) { super(msg); this.status = status; } }
+// Geçici: bağlantı, zaman aşımı, yoğunluk, sunucu hatası → otomatik tekrar denenir
+const isTransient = (e) => e instanceof FalError ? (e.status === 0 || e.status === 408 || e.status === 429 || e.status >= 500) : e?.name === "TypeError";
+// Kalıcı: istek yok/süresi dolmuş ya da model reddetti → aynı isteği sormak işe yaramaz, yeniden üretmek gerekir
+const isGone = (e) => e instanceof FalError && [400, 404, 410, 422].includes(e.status);
+const errText = (e) => e instanceof FalError ? e.message : e?.name === "TypeError" ? NET_MSG : (e?.message || String(e));
+function errDetail(j) {
+  if (!j) return "";
+  if (typeof j.detail === "string") return j.detail;
+  if (Array.isArray(j.detail)) return j.detail.map((d) => d?.msg || JSON.stringify(d)).join("; ");
+  if (j.error?.message) return j.error.message;
+  return j.detail ? JSON.stringify(j.detail) : "";
+}
+function falMessage(status, raw) {
+  const m = String(raw || "");
+  if (status === 402 || /balance|credit|insufficient|exhausted|locked|payment/i.test(m)) return "fal.ai bakiyesi yetersiz. fal.ai hesabına kredi yükleyip tekrar dene.";
+  if (status === 401 || status === 403) return "fal.ai anahtarı geçersiz (" + status + "). Anahtarı silip yeniden gir.";
+  if (/face/i.test(m)) return "Görselde yüz bulunamadı. Yüzün net ve kameraya dönük olduğu bir görsel seç.";
+  if (/too long|too_long|max.{0,20}(length|characters)/i.test(m)) return "Replik çok uzun. Kısaltıp tekrar dene.";
+  if (status === 404) return "İstek fal.ai'da bulunamadı (süresi dolmuş olabilir).";
+  if (status === 429) return "fal.ai şu an çok yoğun. Biraz bekleyip tekrar dene.";
+  if (status >= 500) return "fal.ai'da geçici bir sorun var (" + status + ").";
+  return "fal.ai hatası " + status + (m ? ": " + m : "");
+}
 async function falFetch(url, opts = {}) {
-  const r = await fetch(url, { ...opts, headers: { Authorization: "Key " + getKey(), ...(opts.headers || {}) } });
+  let r;
+  try { r = await fetch(url, { ...opts, headers: { Authorization: "Key " + getKey(), ...(opts.headers || {}) } }); }
+  catch (err) { if (err?.name === "AbortError") throw err; throw new FalError(NET_MSG, 0); }
   if (!r.ok) {
-    let detail = ""; try { const j = await r.json(); detail = j.error?.message || JSON.stringify(j.detail ?? ""); } catch {}
-    if (r.status === 401 || r.status === 403) throw new Error("fal.ai anahtarı geçersiz (" + r.status + "). Anahtarı silip yeniden gir.");
-    throw new Error("fal.ai hatası " + r.status + (detail ? ": " + detail : ""));
+    let j = null; try { j = await r.json(); } catch {}
+    throw new FalError(falMessage(r.status, errDetail(j)), r.status);
   }
   return r.json();
+}
+// Geçici hatalarda artan beklemeyle tekrar dener (gönderim hariç: çift ücret riski)
+async function withRetry(fn, onRetry, tries = 5) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); }
+    catch (err) {
+      if (!isTransient(err) || i >= tries) throw err;
+      onRetry?.(i, tries - 1); await sleep(3000 * i);
+    }
+  }
 }
 async function submit(model, input) {
   if (TEST_MODE) { await sleep(600); return { test: model, t0: Date.now() }; }
@@ -1094,8 +1143,9 @@ async function fakeResult(req, label, onStatus = setStatus) {
 async function waitResult(req, label, onStatus = setStatus) {
   if (req.test) return fakeResult(req, label, onStatus);
   const t0 = Date.now();
+  const onRetry = (i, n) => onStatus(`${label}: bağlantı sorunu, tekrar deneniyor (${i}/${n})…`);
   for (;;) {
-    const s = await falFetch(req.status_url);
+    const s = await withRetry(() => falFetch(req.status_url), onRetry);
     const sec = Math.round((Date.now() - t0) / 1000);
     if (s.status === "COMPLETED") break;
     onStatus(s.status === "IN_QUEUE"
@@ -1103,7 +1153,7 @@ async function waitResult(req, label, onStatus = setStatus) {
       : `${label}: işleniyor · ${sec} sn`);
     await sleep(3000);
   }
-  return falFetch(req.response_url);
+  return withRetry(() => falFetch(req.response_url), onRetry);
 }
 
 // ---- İş (kaldığı yerden devam edebilir) ----
@@ -1117,7 +1167,7 @@ function refreshResume() {
   const review = job.tts && needsReview(job);
   $("resumeTitle").textContent = job.videoUrl ? "Son video" : review ? "Ses onay bekliyor" : "Yarım kalan iş";
   $("resumeText").textContent = "“" + job.text + "”";
-  $("resumeGo").textContent = job.videoUrl ? "Göster" : review ? "Dinle" : "Devam et";
+  $("resumeGo").textContent = job.videoUrl ? "Göster" : review ? "Dinle" : job.retry ? "Tekrar dene" : "Devam et";
 }
 $("resumeGo").onclick = () => run(loadJob());
 $("resumeDrop").onclick = async () => {
@@ -1129,20 +1179,26 @@ $("resumeDrop").onclick = async () => {
 $("go").onclick = async () => {
   const text = $("text").value.trim();
   if (!text) { $("text").focus(); return; }
+  if (text.length > 5000) { notify("Replik çok uzun", `En fazla 5000 karakter olabilir, şu an ${text.length}. Kısaltıp tekrar dene.`); return; }
   const old = loadJob();
   if (old && !old.videoUrl && !await ask({ title: "Yarım kalan bir iş var", body: "Onu bırakıp yenisini başlatayım mı?", ok: "Yenisini başlat" })) return;
-  await pricingPromise;  // fiyat/kur yüklenmeden onay sorma
+  if (!pricingReady) {  // fiyat/kur yüklenmeden onay sorma; beklerken butonda belli olsun
+    $("go").disabled = true; $("goLabel").textContent = "Fiyat alınıyor…"; $("goCost").textContent = "";
+    await pricingPromise;
+    $("go").disabled = false; renderAuto(); renderEstimate();
+  }
   const e = estimate(text);
   const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
   const auto = autoVideo();
+  const long = e.secs > 90 ? `Dikkat: yaklaşık ${(e.secs / 60).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} dakikalık uzun bir video.\n` : "";
   const ok = auto
     ? await ask({
         title: `Tahmini maliyet ${both(e.cost)}`,
-        body: `Ses ve video arka arkaya üretilecek.\nYaklaşık ${Math.round(e.secs)} saniyelik video · ${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}`,
+        body: `${long}Ses ve video arka arkaya üretilecek.\nYaklaşık ${Math.round(e.secs)} saniyelik video · ${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}`,
         ok: "Üret" })
     : await ask({
         title: `Önce ses: ${both(e.ttsCost)}`,
-        body: `Ses gelince dinleyip kesin video maliyetini göreceksin (tahmini ${both(e.videoCost)}). Video, sen onaylarsan üretilir.\n\n${pricingNote()}`,
+        body: `${long}Ses gelince dinleyip kesin video maliyetini göreceksin (tahmini ${both(e.videoCost)}). Video, sen onaylarsan üretilir.\n\n${pricingNote()}`,
         ok: "Sesi üret" });
   if (!ok) return;
   const job = { text, settings: currentSettings(), sceneId: selectedSceneId(), autoVideo: auto, createdAt: Date.now() };
@@ -1178,6 +1234,17 @@ function view(name) {
 }
 $("newVideo").onclick = () => { $("out").pause(); view("compose"); refreshResume(); $("text").focus(); };
 $("backFromErr").onclick = () => { view("compose"); refreshResume(); };
+$("retryRun").onclick = () => run(loadJob());
+async function confirmRetry(job, step) {
+  await pricingPromise;
+  const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
+  const secs = job.tts?.duration || audioSecsFromTimestamps(job.tts?.timestamps) || estimate(job.text).secs;
+  const cost = step === "tts" ? job.text.length * ttsPerChar : secs * vm.pricePerSec;
+  const ok = await ask({ title: `${step === "tts" ? "Ses" : "Video"} yeniden üretilsin mi? (${both(cost)})`,
+    body: "Önceki deneme fal.ai'da sonuç vermedi. Yeniden üretimde tekrar ücret alınabilir.", ok: "Yeniden üret" });
+  if (ok) { delete job.retry; saveJob(job); }
+  return ok;
+}
 
 // ---- Ses onay ekranı ----
 const needsReview = (job) => !job.autoVideo && !job.videoApproved && !job.avatarReq && !job.videoUrl;
@@ -1204,6 +1271,9 @@ function showReview(job) {
   reviewJob = job;
   $("reviewText").textContent = "“" + job.text + "”";
   const a = $("reviewAudio");
+  const noTs = !wordsFromTimestamps(job.tts.timestamps).length;
+  $("reviewWarn").textContent = noTs ? "Bu seste altyazı zamanlaması gelmedi; video altyazısız olur. “Sesi yenile” ile tekrar deneyebilirsin." : "";
+  a.onerror = () => { $("reviewWarn").textContent = ($("reviewWarn").textContent + "\nSes dosyası açılamadı, şu an dinlenemiyor (internet bağlantısını kontrol et). Süre ve maliyet yine de doğru.").trim(); };
   a.onloadedmetadata = () => {
     if (isFinite(a.duration) && a.duration > 0) { job.tts.duration = a.duration; saveJob(job); renderReview(); }
   };
@@ -1231,7 +1301,18 @@ $("editText").onclick = () => {
   view("compose"); refreshResume(); renderEstimate(); $("text").focus();
 };
 
-let busy = false;
+let busy = false, rawCache = {};
+// Tarayıcı (özellikle iPhone Safari) dokunuş olmadan oynatmayı engelleyebilir
+const AUTOPLAY_MSG = "Tarayıcı videoyu oynatmaya izin vermedi. “Tekrar dene”ye bas; altyazı hemen basılmaya başlar.";
+// Dokunuş olmadan ses motoru başlamayabilir; resume() o zaman hiç sonuçlanmaz → asılı kalmamak için süre sınırı
+async function resumeAudio(ac, msg = AUTOPLAY_MSG) {
+  await Promise.race([ac.resume(), sleep(2500)]);
+  if (ac.state !== "running") { ac.close(); throw new Error(msg); }
+}
+async function playOrExplain(v) {
+  try { await v.play(); }
+  catch (err) { if (err?.name === "NotAllowedError") throw new Error(AUTOPLAY_MSG); throw err; }
+}
 async function run(job) {
   if (busy || !job) return;
   busy = true;
@@ -1239,12 +1320,13 @@ async function run(job) {
   let wake = null;
   try { wake = await navigator.wakeLock?.request("screen"); } catch {}
   view("progress");
-  $("runErr").textContent = ""; $("backFromErr").hidden = true; setBar(null);
+  $("runErr").textContent = ""; $("errActions").hidden = true; setBar(null);
   try {
     // 1) Ses
     setStep("tts");
     if (!job.tts) {
       if (!job.ttsReq) {
+        if (job.retry === "tts" && !await confirmRetry(job, "tts")) { view("compose"); return; }
         setStatus("Ses isteği gönderiliyor…");
         const s = job.settings;
         job.ttsReq = await submit(TTS_MODEL, {
@@ -1253,7 +1335,7 @@ async function run(job) {
         });
         saveJob(job);
       }
-      const r = await waitResult(job.ttsReq, "Ses");
+      const r = await waitResult(job.ttsReq, "Ses").catch((err) => { if (isGone(err)) { delete job.ttsReq; job.retry = "tts"; saveJob(job); } throw err; });
       job.tts = { audioUrl: r.audio.url, timestamps: r.timestamps };
       saveJob(job);
     }
@@ -1264,29 +1346,48 @@ async function run(job) {
     setStep("avatar");
     if (!job.videoUrl) {
       if (!job.avatarReq) {
+        if (job.retry === "video" && !await confirmRetry(job, "video")) { view("compose"); return; }
         setStatus("Video isteği gönderiliyor…");
-        const image_url = await getImageDataURL(job.sceneId || null);
+        let image_url;
+        try { image_url = await getImageDataURL(job.sceneId || null); }
+        catch (err) {
+          if (!job.sceneId) throw err;
+          if (!await ask({ title: "Bu işin mekanı silinmiş", body: "Ses hazır. Video sade (ana) görselle üretilsin mi?", ok: "Sade ile devam" })) { view("compose"); return; }
+          job.sceneId = null; saveJob(job);
+          image_url = await getImageDataURL(null);
+        }
         const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
         job.avatarReq = await submit(vm.endpoint, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
         saveJob(job);
       }
-      const r = await waitResult(job.avatarReq, "Video");
+      const r = await waitResult(job.avatarReq, "Video").catch((err) => { if (isGone(err)) { delete job.avatarReq; job.retry = "video"; saveJob(job); } throw err; });
       job.videoUrl = r.video.url;
       saveJob(job);
     }
     // 3) Altyazı
     setStep("caption");
     setStatus("Video indiriliyor…");
-    const rawBlob = await (await fetch(job.videoUrl)).blob();
+    const rawBlob = rawCache.url === job.videoUrl ? rawCache.blob : await withRetry(async () => {
+      let r; try { r = await fetch(job.videoUrl); } catch { throw new FalError(NET_MSG, 0); }
+      if ([403, 404, 410].includes(r.status)) throw new FalError("Video fal.ai'dan indirilemedi, dosya artık yok.", 410);
+      if (!r.ok) throw new FalError("Video indirilemedi (" + r.status + ").", r.status);
+      return r.blob();
+    }, (i, n) => setStatus(`Video indiriliyor: bağlantı sorunu, tekrar deneniyor (${i}/${n})…`))
+      .catch((err) => { if (isGone(err)) { delete job.videoUrl; delete job.avatarReq; job.retry = "video"; saveJob(job); } throw err; });
+    rawCache = { url: job.videoUrl, blob: rawBlob };   // "Tekrar dene"de yeniden indirmeden hemen oynatılsın
     const words = wordsFromTimestamps(job.tts.timestamps);
+    if (!pickMime()) { showResult(rawBlob, null, "Bu tarayıcı altyazı basamıyor (video kaydı desteklenmiyor). Altyazısız videoyu indirebilirsin; altyazılı için Chrome ya da Safari'nin güncel sürümünü kullan."); return; }
+    if (!words.length) { showResult(rawBlob, null, "Ses zamanlaması gelmediği için altyazı basılamadı. Altyazılı video için yeni bir video başlatıp sesi yeniden üretmen gerekir."); return; }
     const out = await burnCaptions(rawBlob, words, (p) => { setBar(p); setStatus(`Altyazı basılıyor · %${Math.round(p * 100)}`); });
     showResult(rawBlob, out);
   } catch (err) {
     console.error(err);
     setBar(0);
-    $("runErr").textContent = "Bir sorun çıktı: " + (err?.message || err) +
-      "\nTekrar denemek için geri dönüp “Devam et”e bas. Tamamlanan adımlar için tekrar ödeme yapılmaz.";
-    $("backFromErr").hidden = false;
+    const note = job.retry ? "“Tekrar dene”ye basarsan yeniden üretim için önce maliyet onayı sorulur."
+      : isTransient(err) ? "Bağlantı düzelince “Tekrar dene”ye bas. Tamamlanan adımlar için tekrar ödeme yapılmaz."
+      : "Tamamlanan adımlar için tekrar ödeme yapılmaz.";
+    $("runErr").textContent = "Bir sorun çıktı: " + errText(err) + "\n" + note;
+    $("errActions").hidden = false;
   } finally {
     busy = false;
     try { await wake?.release(); } catch {}
@@ -1395,10 +1496,10 @@ async function burnCaptions(rawBlob, words, onProgress) {
   const loop = () => { if (!running) return; draw(); requestAnimationFrame(loop); };
 
   draw();
-  await ac.resume();
+  await resumeAudio(ac);
   rec.start(250);
   loop();
-  await v.play();
+  try { await playOrExplain(v); } catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); throw err; }
   await new Promise((r) => (v.onended = r));
   draw(); running = false;
   await sleep(150);
@@ -1409,18 +1510,23 @@ async function burnCaptions(rawBlob, words, onProgress) {
 }
 
 let lastUrls = [], lastCapBlob = null;
-function showResult(rawBlob, capBlob) {
-  lastCapBlob = capBlob;
+function showResult(rawBlob, capBlob, note = "") {
+  // capBlob yoksa (altyazı basılamadı) altyazısız video sunulur
+  lastCapBlob = capBlob || (pickMime() ? rawBlob : null);
   lastUrls.forEach(URL.revokeObjectURL);
-  const capUrl = URL.createObjectURL(capBlob), rawUrl = URL.createObjectURL(rawBlob);
-  lastUrls = [capUrl, rawUrl];
-  const ext = capBlob.type.includes("mp4") ? "mp4" : "webm";
+  const capUrl = capBlob ? URL.createObjectURL(capBlob) : null, rawUrl = URL.createObjectURL(rawBlob);
+  lastUrls = [capUrl, rawUrl].filter(Boolean);
+  const ext = capBlob && !capBlob.type.includes("mp4") ? "webm" : "mp4";
   const stamp = fileStamp();
-  $("out").src = capUrl;
-  $("dlCap").href = capUrl; $("dlCap").download = `video_altyazili_${stamp}.${ext}`;
+  $("out").src = capUrl || rawUrl;
+  $("dlCap").hidden = !capBlob;
+  if (capBlob) { $("dlCap").href = capUrl; $("dlCap").download = `video_altyazili_${stamp}.${ext}`; }
   $("dlRaw").href = rawUrl; $("dlRaw").download = `video_altyazisiz_${stamp}.mp4`;
-  $("formatNote").textContent = ext === "mp4" ? "" :
-    "Bu tarayıcı MP4 kaydedemedi, video WEBM olarak kaydedildi. Instagram için Chrome ya da Safari'nin güncel sürümünü kullan.";
+  $("dlRaw").className = capBlob ? "btn secondary" : "btn primary wide";
+  $("dlRaw").innerHTML = capBlob ? "Altyazısız" : svg("download") + "Altyazısız videoyu indir";
+  $("toMerge").hidden = !lastCapBlob;
+  $("formatNote").textContent = note || (ext === "mp4" ? "" :
+    "Bu tarayıcı MP4 kaydedemedi, video WEBM olarak kaydedildi. Instagram için Chrome ya da Safari'nin güncel sürümünü kullan.");
   view("result");
 }
 
@@ -1528,7 +1634,7 @@ $("mergeGo").onclick = async () => {
     mergeView("result");
   } catch (err) {
     console.error(err);
-    $("mergeErr").textContent = "Birleştirilemedi: " + (err?.message || err);
+    $("mergeErr").textContent = "Birleştirilemedi: " + errText(err);
     $("mergeBack").hidden = false;
   } finally {
     mergeBusy = false; try { await wake?.release(); } catch {}
@@ -1574,12 +1680,12 @@ async function mergeClips(list, fade, onProgress) {
     onProgress(Math.min(1, (done + v.currentTime) / total), idx);
   };
   const loop = () => { if (!running) return; draw(); requestAnimationFrame(loop); };
-  await ac.resume();
+  await resumeAudio(ac, "Tarayıcı videoyu oynatmaya izin vermedi. “Birleştir”e tekrar bas.");
   draw(); rec.start(250); loop();
   for (idx = 0; idx < vids.length; idx++) {
     const v = vids[idx];
     v.currentTime = 0;
-    await v.play();
+    try { await playOrExplain(v); } catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); throw new Error(err.message.replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "“Birleştir”e tekrar bas.")); }
     await new Promise((r) => (v.onended = r));
     done += list[idx].duration;
     if (idx === vids.length - 1) break;
@@ -1646,11 +1752,12 @@ async function loadHistory(more = false) {
     } else {
       if (!more) histStart = new Date(Date.now() - HIST_DAYS * 864e5).toISOString();
       const vEnd = Object.values(VIDEO_MODELS).map((m) => m.endpoint);
-      let tts;
+      let tts, ttsErr = null;
       [videos, tts] = await Promise.all([
         falRequests(vEnd, { limit: HIST_PAGE, cursor: more ? histCursor : null }),
-        more ? null : falRequests([TTS_MODEL], { pages: 5 }),
+        more ? null : falRequests([TTS_MODEL], { pages: 5 }).catch((err) => { ttsErr = err; return { items: [] }; }),
       ]);
+      if (!more) $("histWarn").textContent = ttsErr ? `Replik ve altyazı bilgileri alınamadı (${errText(ttsErr).replace(/\.+$/, "")}). Şimdilik sadece altyazısız indirilebilir; “Yenile” ile tekrar dene.` : "";
       if (tts) {
         ttsByAudio = new Map();
         for (const r of tts.items) {
@@ -1667,8 +1774,8 @@ async function loadHistory(more = false) {
     renderHistory();
   } catch (err) {
     console.error(err);
-    if (more) toast("Daha eski videolar alınamadı: " + (err?.message || err));
-    else $("histList").innerHTML = `<div class="empty">Geçmiş alınamadı: ${esc(err?.message || err)}</div>`;
+    if (more) toast("Daha eski videolar alınamadı: " + errText(err));
+    else $("histList").innerHTML = `<div class="empty">Geçmiş alınamadı: ${esc(errText(err))}</div>`;
   } finally {
     histLoading = false; $("histRefresh").disabled = false; if ($("histMore")) $("histMore").disabled = false;
   }
@@ -1739,7 +1846,7 @@ async function histAction(i, kind) {
     let capBlob = kind !== "raw" ? capCache.get(h.id) : null, rawBlob = null;
     if (!capBlob) {
       hstat(i, "Video indiriliyor…");
-      const r = await fetch(h.videoUrl);
+      let r; try { r = await fetch(h.videoUrl); } catch { throw new FalError(NET_MSG, 0); }
       if (!r.ok) throw new Error(r.status === 404 || r.status === 403 ? "Video fal.ai'da artık yok." : "Video indirilemedi (" + r.status + ").");
       rawBlob = await r.blob();
     }
@@ -1757,7 +1864,7 @@ async function histAction(i, kind) {
     }
   } catch (err) {
     console.error(err);
-    hstat(i, err?.message || String(err), true);
+    hstat(i, errText(err).replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "Düğmeye tekrar bas."), true);
   } finally {
     histBusy = false; setHistBusyUI();
     try { await wake?.release(); } catch {}
