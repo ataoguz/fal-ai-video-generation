@@ -304,7 +304,9 @@
   .hbtns .btn { flex: 1 1 auto; padding-left: 8px; padding-right: 8px; }
   .btn.sm { padding: 9px 12px; font-size: 13px; gap: 6px; }
   .btn.sm svg { width: 15px; height: 15px; }
-  .hitem video { width: 100%; max-height: 60vh; border-radius: 10px; background: #000; margin-top: 10px; display: block; }
+  .hprev { position: relative; margin: 10px auto 0; width: 100%; border-radius: 10px; overflow: hidden; background: #000; }
+  .hprev video { width: 100%; height: auto; display: block; }
+  .hprev canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .hstatus { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
   .hstatus.bad { color: var(--err); }
   .hstatus:empty { display: none; }
@@ -1858,14 +1860,39 @@ function setHistBusyUI() {
     b.disabled = histBusy || ((b.dataset.cap != null || b.dataset.merge != null) && !hist[i]?.timestamps);
   });
 }
+// Önizleme: fal'daki video altyazısız; altyazı, oynatırken videonun üstüne canlı çizilir (indirilen altyazılı videoyla aynı görünüm)
 function togglePlay(i) {
   const item = $("histList").querySelector(`.hitem[data-i="${i}"]`);
-  const old = item.querySelector("video");
-  if (old) { old.pause(); old.remove(); return; }
+  const old = item.querySelector(".hprev");
+  if (old) { old.querySelector("video").pause(); old.remove(); return; }
+  const h = hist[i];
+  const box = document.createElement("div"); box.className = "hprev";
   const v = document.createElement("video");
-  v.controls = true; v.playsInline = true; v.src = hist[i].videoUrl;
-  v.onerror = () => { v.remove(); hstat(i, "Video fal.ai'da artık yok ya da açılamadı.", true); };
-  item.querySelector(".hrow").after(v);
+  v.controls = true; v.playsInline = true; v.src = h.videoUrl;
+  box.appendChild(v);
+  v.onerror = () => { box.remove(); hstat(i, "Video fal.ai'da artık yok ya da açılamadı.", true); };
+  const words = h.timestamps ? wordsFromTimestamps(h.timestamps) : [];
+  if (words.length) {
+    const cues = buildCues(words);
+    const c = document.createElement("canvas"); box.appendChild(c);
+    const ctx = c.getContext("2d");
+    let lastCue;
+    const draw = () => {
+      if (!c.width) return;
+      const t = v.currentTime, cue = cues.find((x) => t >= x.start && t < x.end);
+      if (cue === lastCue) return;
+      lastCue = cue; ctx.clearRect(0, 0, c.width, c.height);
+      if (cue) drawCaption(ctx, c.width, c.height, cue);
+    };
+    const loop = () => { if (!box.isConnected) return; draw(); requestAnimationFrame(loop); };
+    v.addEventListener("loadedmetadata", () => {
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      box.style.width = `min(100%, calc(60vh * ${v.videoWidth / v.videoHeight}))`;   // dikey video ekrana sığsın
+      lastCue = undefined; draw();
+    });
+    requestAnimationFrame(loop);
+  }
+  item.querySelector(".hrow").after(box);
   v.play().catch(() => {});
 }
 function hstat(i, msg, bad = false) { const el = $("hs" + i); if (el) { el.textContent = msg; el.classList.toggle("bad", bad); } }
