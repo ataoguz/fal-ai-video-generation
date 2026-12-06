@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F6F4F0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Video Stüdyosu">
 <title>Video Stüdyosu</title>
 <style>
   :root {
@@ -330,6 +332,8 @@
     </div>
   </header>
   <div id="testNote" class="note" style="margin:-10px 0 18px" hidden><span data-icon="info"></span><span>Test modu: fal.ai'a üretim isteği gitmez, ücret alınmaz. Ses ve video, hazır örnekten (çiğ süt klibi) gelir; replik ne olursa olsun aynı örnek kullanılır.</span></div>
+
+  <div id="iosTip" class="note" style="margin:-10px 0 18px" hidden><span data-icon="info"></span><span>iPhone ipucu: Bu sayfayı Safari'de Paylaş → <b>Ana Ekrana Ekle</b> ile ekleyip oradan aç. Safari'de 7 gün girilmezse kayıtlı anahtar, görsel ve mekanlar silinebilir. Ana ekrandan ilk açışta anahtarı ve görseli bir kez daha girmen gerekir. <button id="iosTipOk" class="link" style="color:inherit;text-decoration:underline">Anladım</button></span></div>
 
   <!-- 1) Anahtar -->
   <section id="keyBox" class="card onboard fade" hidden>
@@ -1140,6 +1144,7 @@ async function fakeResult(req, label, onStatus = setStatus) {
   }
   return { video: { url: new URL("test/video.mp4", location.href).href } };
 }
+let MAX_WAIT_MS = 20 * 60e3;   // bir adım için en uzun bekleme
 async function waitResult(req, label, onStatus = setStatus) {
   if (req.test) return fakeResult(req, label, onStatus);
   const t0 = Date.now();
@@ -1147,7 +1152,9 @@ async function waitResult(req, label, onStatus = setStatus) {
   for (;;) {
     const s = await withRetry(() => falFetch(req.status_url), onRetry);
     const sec = Math.round((Date.now() - t0) / 1000);
-    if (s.status === "COMPLETED") break;
+    if (s.status !== "IN_QUEUE" && s.status !== "IN_PROGRESS") break;   // COMPLETED ya da bilinmeyen durum: sonucu sor
+    if (Date.now() - t0 > MAX_WAIT_MS)
+      throw new FalError(`${label} ${Math.round(MAX_WAIT_MS / 60e3)} dakikadır hazır olmadı; fal.ai yoğun olabilir. “Tekrar dene” ile beklemeye devam edebilirsin, tekrar ödeme alınmaz.`, -1);
     onStatus(s.status === "IN_QUEUE"
       ? `${label}: sırada bekliyor${s.queue_position != null ? " (sıra " + (s.queue_position + 1) + ")" : ""} · ${sec} sn`
       : `${label}: işleniyor · ${sec} sn`);
@@ -1179,6 +1186,7 @@ $("resumeDrop").onclick = async () => {
 $("go").onclick = async () => {
   const text = $("text").value.trim();
   if (!text) { $("text").focus(); return; }
+  if (await otherTabRunning()) { notify(...OTHER_TAB_MSG); return; }
   if (text.length > 5000) { notify("Replik çok uzun", `En fazla 5000 karakter olabilir, şu an ${text.length}. Kısaltıp tekrar dene.`); return; }
   const old = loadJob();
   if (old && !old.videoUrl && !await ask({ title: "Yarım kalan bir iş var", body: "Onu bırakıp yenisini başlatayım mı?", ok: "Yenisini başlat" })) return;
@@ -1309,11 +1317,38 @@ async function resumeAudio(ac, msg = AUTOPLAY_MSG) {
   await Promise.race([ac.resume(), sleep(2500)]);
   if (ac.state !== "running") { ac.close(); throw new Error(msg); }
 }
+const LEFT_MSG = "Altyazı basılırken sayfadan çıkıldı; video bozuk çıkabilirdi. “Tekrar dene”ye bas ve bitene kadar bu sayfada kal.";
+// Video bitene kadar bekler; bu arada sayfa arka plana alınırsa (uygulamadan çıkma) kaydı bozmamak için durur
+function endedOrLeft(v, msg = LEFT_MSG) {
+  return new Promise((res, rej) => {
+    const onVis = () => { if (document.visibilityState === "hidden") { off(); v.pause(); rej(new Error(msg)); } };
+    const off = () => document.removeEventListener("visibilitychange", onVis);
+    v.onended = () => { off(); res(); };
+    document.addEventListener("visibilitychange", onVis);
+    onVis();
+  });
+}
 async function playOrExplain(v) {
   try { await v.play(); }
   catch (err) { if (err?.name === "NotAllowedError") throw new Error(AUTOPLAY_MSG); throw err; }
 }
+// Aynı anda iki sekmede üretim olmasın (aynı iş iki kez gönderilip iki kez ücret alınabilir)
+const RUN_LOCK = TEST_MODE ? "videoStudyosu-uretim-test" : "videoStudyosu-uretim";
+const OTHER_TAB_MSG = ["Başka bir sekmede üretim sürüyor", "Aynı anda iki sekmede üretim yapılamaz (iki kez ücret alınabilir). Diğer sekmedeki iş bitince burada “Devam et”e bas."];
+async function otherTabRunning() {
+  if (busy || !navigator.locks?.query) return false;
+  try { return (await navigator.locks.query()).held.some((l) => l.name === RUN_LOCK); } catch { return false; }
+}
 async function run(job) {
+  if (busy || !job) return;
+  if (!navigator.locks?.request) return runInner(job);
+  await navigator.locks.request(RUN_LOCK, { ifAvailable: true }, async (lock) => {
+    if (!lock) { notify(...OTHER_TAB_MSG); return; }
+    const fresh = loadJob();   // diğer sekme işi ilerletmiş olabilir: en güncel hali kullan
+    await runInner(fresh && fresh.createdAt === job.createdAt ? fresh : job);
+  });
+}
+async function runInner(job) {
   if (busy || !job) return;
   busy = true;
   job.settings = { ...DEFAULT_SETTINGS, ...(job.settings || {}) };
@@ -1335,7 +1370,8 @@ async function run(job) {
         });
         saveJob(job);
       }
-      const r = await waitResult(job.ttsReq, "Ses").catch((err) => { if (isGone(err)) { delete job.ttsReq; job.retry = "tts"; saveJob(job); } throw err; });
+      const r = await waitResult(job.ttsReq, "Ses")
+        .then((r) => { if (!r?.audio?.url) throw new FalError("fal.ai sesi tamamlandı dedi ama ses dosyasını göndermedi.", 422); return r; }).catch((err) => { if (isGone(err)) { delete job.ttsReq; job.retry = "tts"; saveJob(job); } throw err; });
       job.tts = { audioUrl: r.audio.url, timestamps: r.timestamps };
       saveJob(job);
     }
@@ -1360,7 +1396,8 @@ async function run(job) {
         job.avatarReq = await submit(vm.endpoint, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
         saveJob(job);
       }
-      const r = await waitResult(job.avatarReq, "Video").catch((err) => { if (isGone(err)) { delete job.avatarReq; job.retry = "video"; saveJob(job); } throw err; });
+      const r = await waitResult(job.avatarReq, "Video")
+        .then((r) => { if (!r?.video?.url) throw new FalError("fal.ai videoyu tamamlandı dedi ama video dosyasını göndermedi.", 422); return r; }).catch((err) => { if (isGone(err)) { delete job.avatarReq; job.retry = "video"; saveJob(job); } throw err; });
       job.videoUrl = r.video.url;
       saveJob(job);
     }
@@ -1385,8 +1422,9 @@ async function run(job) {
     setBar(0);
     const note = job.retry ? "“Tekrar dene”ye basarsan yeniden üretim için önce maliyet onayı sorulur."
       : isTransient(err) ? "Bağlantı düzelince “Tekrar dene”ye bas. Tamamlanan adımlar için tekrar ödeme yapılmaz."
+      : err?.status === -1 ? ""
       : "Tamamlanan adımlar için tekrar ödeme yapılmaz.";
-    $("runErr").textContent = "Bir sorun çıktı: " + errText(err) + "\n" + note;
+    $("runErr").textContent = "Bir sorun çıktı: " + errText(err) + (note ? "\n" + note : "");
     $("errActions").hidden = false;
   } finally {
     busy = false;
@@ -1499,8 +1537,8 @@ async function burnCaptions(rawBlob, words, onProgress) {
   await resumeAudio(ac);
   rec.start(250);
   loop();
-  try { await playOrExplain(v); } catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); throw err; }
-  await new Promise((r) => (v.onended = r));
+  try { await playOrExplain(v); await endedOrLeft(v); }
+  catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); URL.revokeObjectURL(v.src); throw err; }
   draw(); running = false;
   await sleep(150);
   rec.stop(); await stopped;
@@ -1685,8 +1723,8 @@ async function mergeClips(list, fade, onProgress) {
   for (idx = 0; idx < vids.length; idx++) {
     const v = vids[idx];
     v.currentTime = 0;
-    try { await playOrExplain(v); } catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); throw new Error(err.message.replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "“Birleştir”e tekrar bas.")); }
-    await new Promise((r) => (v.onended = r));
+    try { await playOrExplain(v); await endedOrLeft(v, "Birleştirme sırasında sayfadan çıkıldı; video bozuk çıkabilirdi. “Birleştir”e tekrar bas ve bitene kadar bu sayfada kal."); }
+    catch (err) { running = false; vids.forEach((x) => x.pause()); try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); ac.close(); throw new Error(err.message.replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "“Birleştir”e tekrar bas.")); }
     done += list[idx].duration;
     if (idx === vids.length - 1) break;
   }
@@ -1864,7 +1902,7 @@ async function histAction(i, kind) {
     }
   } catch (err) {
     console.error(err);
-    hstat(i, errText(err).replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "Düğmeye tekrar bas."), true);
+    hstat(i, errText(err).replace(/“Tekrar dene”ye bas/g, "Düğmeye tekrar bas"), true);
   } finally {
     histBusy = false; setHistBusyUI();
     try { await wake?.release(); } catch {}
@@ -1873,6 +1911,15 @@ async function histAction(i, kind) {
 
 // ---- Başlat ----
 if (TEST_MODE) { $("testBadge").hidden = false; $("testNote").hidden = false; }
+// iPhone Safari 7 gün girilmeyen sitelerin kayıtlarını silebilir; ana ekrana eklenen sayfada silmez
+{
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  $("iosTip").hidden = !ios || standalone || localStorage.getItem("iosIpucu") === "1";
+  $("iosTipOk").onclick = () => { localStorage.setItem("iosIpucu", "1"); $("iosTip").hidden = true; };
+  navigator.storage?.persist?.().catch(() => {});
+}
 paintIcons();
 buildSettings();
 renderSettings();
