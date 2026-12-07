@@ -6,3 +6,6 @@ out/
 __pycache__/
 .DS_Store
 docs/test/
+
+# Notlar sadece yerelde kalsın (GitHub'a gitmesin)
+*.md
