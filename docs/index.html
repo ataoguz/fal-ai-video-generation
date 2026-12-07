@@ -678,7 +678,7 @@ function showScreens() {
   $("keyForgetRow").hidden = !hasKey;
   $("tabs").hidden = !hasKey || !hasImg;
   if (!hasKey || !hasImg) $("balanceRow").hidden = true;
-  if (hasKey && hasImg) { refreshResume(); loadPreview(); loadBalance(); }
+  if (hasKey && hasImg) { refreshResume(); loadPreview(); loadBalance(); recoverFromFal(); }
 }
 
 // ---- Anahtar ----
@@ -1147,7 +1147,7 @@ async function submit(model, input) {
   const j = await falFetch("https://queue.fal.run/" + model, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
-  return { status_url: j.status_url, response_url: j.response_url };
+  return { id: j.request_id, status_url: j.status_url, response_url: j.response_url };
 }
 const fileStamp = (d = new Date()) => { const z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}`; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1188,12 +1188,146 @@ async function waitResult(req, label, onStatus = setStatus) {
 function loadJob() { try { return JSON.parse(localStorage.getItem(LS_JOB)); } catch { return null; } }
 function saveJob(job) { localStorage.setItem(LS_JOB, JSON.stringify(job)); }
 
+// ---- Mükerrer ödeme koruması (fal geçmişinde arama; okuma ücretsiz) ----
+const VIDEO_ENDPOINTS = Object.values(VIDEO_MODELS).map((m) => m.endpoint);
+const LS_KNOWN = "bilinenIsler";   // bu cihazın gönderdiği ya da sahiplendiği fal istekleri
+const knownIds = () => { try { return JSON.parse(localStorage.getItem(LS_KNOWN)) || []; } catch { return []; } };
+function markKnown(...ids) {
+  const k = knownIds(); for (const id of ids) if (id && !k.includes(id)) k.push(id);
+  try { localStorage.setItem(LS_KNOWN, JSON.stringify(k.slice(-300))); } catch {}
+}
+const normText = (t) => String(t || "").replace(/\s+/g, " ").trim().toLocaleLowerCase("tr-TR");
+const reqTime = (r) => Date.parse(r.ended_at || r.started_at || r.sent_at) || 0;
+// İstek kimliğinden kuyruk adresleri (ör. fal-ai/kling-video/requests/<id>)
+function reqFromId(endpoint, id) {
+  const b = `https://queue.fal.run/${endpoint.split("/").slice(0, 2).join("/")}/requests/${id}`;
+  return { id, status_url: b + "/status", response_url: b };
+}
+async function falFind(endpoints, sinceMs, { untilMs = null, limit = 50, pages = 1, status = "success" } = {}) {
+  if (TEST_MODE) return [];
+  const out = []; let cursor = null;
+  for (let i = 0; i < pages; i++) {
+    const q = new URLSearchParams({ endpoint_id: endpoints.join(","), start: new Date(sinceMs).toISOString(), expand: "payloads", limit: String(limit) });
+    if (untilMs) q.set("end", new Date(untilMs).toISOString());
+    if (status) q.set("status", status);
+    if (cursor) q.set("cursor", cursor);
+    const j = await falFetch("https://api.fal.ai/v1/models/requests/by-endpoint?" + q);
+    out.push(...(j.items || []));
+    cursor = j.has_more ? j.next_cursor : null;
+    if (!cursor) break;
+  }
+  return out.filter((r) => reqTime(r) >= sinceMs - 60e3 || !r.ended_at);
+}
+
+// 1) Gönderimin cevabı gelmezse (bağlantı koptu, sayfa kapandı) istek fal'a ulaşıp ücretlenmiş olabilir.
+//    Göndermeden önce kayıt düşülür; tekrar denemede önce fal'da aynı istek aranır, bulunursa sahiplenilir.
+const submitUnclear = (e) => e instanceof FalError ? (e.status === 0 || e.status === 408 || e.status >= 500) : e?.name === "TypeError";
+async function safeSubmit(job, kind, model, input) {
+  job.pending = { kind, model, at: Date.now() }; saveJob(job);
+  try {
+    const req = await submit(model, input);
+    job[kind === "tts" ? "ttsReq" : "avatarReq"] = req; job[kind === "tts" ? "ttsId" : "videoId"] = req.id; markKnown(req.id);
+    delete job.pending; delete job.retryNote; saveJob(job);
+  } catch (err) {
+    if (!submitUnclear(err)) { delete job.pending; saveJob(job); }   // kesin red: istek oluşmadı
+    throw err;
+  }
+}
+// fal geçmişi sadece biten istekleri listeler: istek ulaştıysa bitince görünür. Görünene kadar beklenir.
+const PENDING_GRACE = { tts: 2 * 60e3, video: 12 * 60e3 };
+async function resolvePending(job, kind) {
+  const p = job.pending; if (!p || p.kind !== kind) return;
+  const label = kind === "tts" ? "Ses" : "Video";
+  const mine = (r) => kind === "tts"
+    ? r.json_input?.text === job.text && r.json_input?.voice === job.settings.voice
+    : !!job.tts?.audioUrl && r.json_input?.audio_url === job.tts.audioUrl;
+  for (;;) {
+    setStatus(`${label}: önceki gönderim fal.ai'da aranıyor…`);
+    let items;
+    try { items = (await withRetry(() => falFind([p.model], p.at - 120e3, { limit: 20, status: null }), null, 3)).filter(mine); }
+    catch (err) {
+      console.warn("Önceki gönderim aranamadı:", err);
+      job.retryNote = `Önceki gönderimin fal.ai'a ulaşıp ulaşmadığı kontrol edilemedi (${errText(err).replace(/\.+$/, "")}). Ulaştıysa iki kez ücret alınabilir.`;
+      break;
+    }
+    const live = items.find((r) => !r.status_code || r.status_code < 400);
+    if (live) {
+      job[kind === "tts" ? "ttsReq" : "avatarReq"] = reqFromId(p.model, live.request_id);
+      job[kind === "tts" ? "ttsId" : "videoId"] = live.request_id; markKnown(live.request_id);
+      delete job.pending; delete job.retry; delete job.retryNote; saveJob(job);
+      setStatus(`${label}: önceki gönderim fal.ai'da bulundu, tekrar ödeme yok.`);
+      return;
+    }
+    if (items.length) { job.retryNote = "Önceki gönderim fal.ai'da hatayla bitti."; break; }
+    const left = p.at + PENDING_GRACE[kind] - Date.now();
+    if (left <= 0) { job.retryNote = "Önceki gönderim fal.ai'da bulunamadı, büyük ihtimalle ulaşmadı."; break; }
+    setStatus(`${label}: önceki gönderim fal.ai'a ulaşmış olabilir; iki kez ödeme olmasın diye kontrol ediliyor (en fazla ${Math.ceil(left / 60e3)} dk)…`);
+    await sleep(Math.min(15e3, left));
+  }
+  delete job.pending; job.retry = kind; saveJob(job);   // yeniden göndermeden önce maliyet onayı sorulur
+}
+
+// 3) Aynı replik daha önce üretildiyse: video varsa Geçmiş'e yönlendir, sadece ses varsa sesi yeniden kullan
+async function findPrevious(text) {
+  const n = normText(text);
+  const tts = (await falFind([TTS_MODEL], Date.now() - 30 * 864e5, { limit: 100, pages: 2 }))
+    .filter((r) => r.json_output?.audio?.url && normText(r.json_input?.text) === n)
+    .sort((a, b) => reqTime(b) - reqTime(a));
+  if (!tts.length) return null;
+  for (const t of tts.slice(0, 2)) {
+    const t0 = reqTime(t);
+    const vids = await falFind(VIDEO_ENDPOINTS, t0 - 60e3, { untilMs: t0 + 2 * 36e5, limit: 10 });
+    const v = vids.find((r) => r.json_output?.video?.url && r.json_input?.audio_url === t.json_output.audio.url);
+    if (v) return { tts: t, video: v };
+  }
+  return { tts: tts[0], video: null };
+}
+
+// 2) Bu cihazın bilmediği yeni bir iş (ör. telefon kayıtları silindi): son 3 saatte fal'da biten video ya da
+//    videosu yapılmamış ses varsa kartta göster; böylece tekrar ödemeden devam edilir
+let recoverChecked = false;
+async function recoverFromFal() {
+  if (recoverChecked || TEST_MODE || busy) return;
+  const job = loadJob();
+  if (job && !job.videoUrl) return;   // yarım iş zaten kartta
+  recoverChecked = true;
+  try {
+    const since = Date.now() - 3 * 36e5;
+    const [vids, tts] = await Promise.all([falFind(VIDEO_ENDPOINTS, since, { limit: 10 }), falFind([TTS_MODEL], since, { limit: 50 })]);
+    const known = new Set(knownIds()); if (job) [job.ttsId, job.videoId].forEach((id) => id && known.add(id));
+    const cur = loadJob(); if (cur && !cur.videoUrl) return;   // bu arada yeni iş başladı
+    const fresh = (r) => !known.has(r.request_id) && (!cur || reqTime(r) > cur.createdAt);
+    const ttsByUrl = new Map(tts.filter((r) => r.json_output?.audio?.url).map((r) => [r.json_output.audio.url, r]));
+    const usedAudio = new Set(vids.map((r) => r.json_input?.audio_url));
+    const v = vids.filter((r) => r.json_output?.video?.url && fresh(r) && r.json_output.video.url !== cur?.videoUrl).sort((a, b) => reqTime(b) - reqTime(a))[0];
+    const t = tts.filter((r) => r.json_output?.audio?.url && fresh(r) && !usedAudio.has(r.json_output.audio.url) && r.json_output.audio.url !== cur?.tts?.audioUrl)
+      .sort((a, b) => reqTime(b) - reqTime(a))[0];
+    let found = null;
+    if (v && (!t || reqTime(v) >= reqTime(t))) {
+      const tr = ttsByUrl.get(v.json_input?.audio_url);
+      const mk = Object.entries(VIDEO_MODELS).find(([, m]) => m.endpoint === v.endpoint_id)?.[0] || "standard";
+      found = { text: tr?.json_input?.text || "(replik bulunamadı)", settings: { ...currentSettings(), model: mk, ...(tr?.json_input?.voice ? { voice: tr.json_input.voice } : {}) },
+        autoVideo: true, createdAt: reqTime(v), tts: { audioUrl: v.json_input.audio_url, timestamps: tr?.json_output?.timestamps || null },
+        ttsId: tr?.request_id, videoId: v.request_id, videoUrl: v.json_output.video.url, recovered: true };
+    } else if (t) {
+      found = { text: t.json_input?.text || "", settings: { ...currentSettings(), ...(t.json_input?.voice ? { voice: t.json_input.voice } : {}) },
+        autoVideo: false, createdAt: reqTime(t), tts: { audioUrl: t.json_output.audio.url, timestamps: t.json_output.timestamps }, ttsId: t.request_id, recovered: true };
+    }
+    if (!found) return;
+    markKnown(found.ttsId, found.videoId);
+    saveJob(found); refreshResume();
+    toast(found.videoUrl ? "fal.ai'da bu cihazda görünmeyen yeni bir video bulundu. Karttan tekrar ödemeden açabilirsin."
+                         : "fal.ai'da videosu yapılmamış hazır bir ses bulundu. Karttan dinleyip ses için tekrar ödemeden devam edebilirsin.");
+  } catch (err) { console.warn("fal.ai'da yarım iş aranamadı:", err); recoverChecked = false; }
+}
+
 function refreshResume() {
   const job = loadJob();
   $("resumeBox").hidden = !job;
   if (!job) return;
   const review = job.tts && needsReview(job);
-  $("resumeTitle").textContent = job.videoUrl ? "Son video" : review ? "Ses onay bekliyor" : "Yarım kalan iş";
+  $("resumeTitle").textContent = job.recovered ? (job.videoUrl ? "fal.ai'da bulunan video" : "fal.ai'da bulunan ses")
+    : job.videoUrl ? "Son video" : review ? "Ses onay bekliyor" : "Yarım kalan iş";
   $("resumeText").textContent = "“" + job.text + "”";
   $("resumeGo").textContent = job.videoUrl ? "Göster" : review ? "Dinle" : job.retry ? "Tekrar dene" : "Devam et";
 }
@@ -1216,9 +1350,30 @@ $("go").onclick = once(async () => {
     await pricingPromise;
     $("go").disabled = false; renderAuto(); renderEstimate();
   }
-  const e = estimate(text);
   const vm = VIDEO_MODELS[settings.model] || VIDEO_MODELS.standard;
   const auto = autoVideo();
+  // Aynı replik daha önce üretildiyse tekrar ödemeden kullan
+  $("go").disabled = true; $("goLabel").textContent = "Önceki üretimler kontrol ediliyor…"; $("goCost").textContent = "";
+  const prev = await Promise.race([findPrevious(text), sleep(8000).then(() => { throw new Error("zaman aşımı"); })])
+    .catch((err) => { console.warn("Önceki üretim kontrolü yapılamadı:", err); return null; });
+  $("go").disabled = false; renderAuto(); renderEstimate();
+  if (prev?.video) {
+    if (await ask({ title: "Bu replik daha önce üretildi",
+        body: `${fmtDate(prev.video.ended_at)} tarihinde bu replikle bir video üretilmiş. Geçmiş'ten tekrar ödeme yapmadan altyazılı indirebilirsin.`,
+        ok: "Geçmiş'e git", cancel: "Yine de yeni üret" })) { setTab("history"); return; }
+  } else if (prev?.tts && prev.tts.json_input?.voice === settings.voice && await ask({ title: "Bu replikin sesi hazır",
+        body: `${fmtDate(prev.tts.ended_at)} tarihinde bu replik aynı sesle seslendirilmiş. Hazır sesi kullanırsan ses için tekrar ödeme yapılmaz.`,
+        ok: "Hazır sesi kullan", cancel: "Yeni ses üret" })) {
+    const job = { text, settings: currentSettings(), sceneId: selectedSceneId(), autoVideo: auto, createdAt: Date.now(),
+      tts: { audioUrl: prev.tts.json_output.audio.url, timestamps: prev.tts.json_output.timestamps }, ttsId: prev.tts.request_id };
+    if (auto) {
+      const c = videoCostFor(audioSecsFromTimestamps(job.tts.timestamps), vm);
+      if (!await ask({ title: `Video maliyeti ${both(c)}`, body: `Hazır ses kullanılacak, ses için ödeme yok.\n${vm.label} ${vm.res}.\nÜcret fal.ai hesabından düşülür.\n\n${pricingNote()}${balanceLine(c)}`, ok: "Üret" })) return;
+    }
+    markKnown(job.ttsId); saveJob(job); run(job);
+    return;
+  }
+  const e = estimate(text);
   const long = e.secs > 90 ? `Dikkat: yaklaşık ${(e.secs / 60).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} dakikalık uzun bir video.\n` : "";
   const ok = auto
     ? await ask({
@@ -1270,8 +1425,8 @@ async function confirmRetry(job, step) {
   const secs = job.tts?.duration || audioSecsFromTimestamps(job.tts?.timestamps) || estimate(job.text).secs;
   const cost = step === "tts" ? job.text.length * ttsPerChar : videoCostFor(secs, vm);
   const ok = await ask({ title: `${step === "tts" ? "Ses" : "Video"} yeniden üretilsin mi? (${both(cost)})`,
-    body: "Önceki deneme fal.ai'da sonuç vermedi. Yeniden üretimde tekrar ücret alınabilir.", ok: "Yeniden üret" });
-  if (ok) { delete job.retry; saveJob(job); }
+    body: (job.retryNote ? job.retryNote + "\n" : "Önceki deneme fal.ai'da sonuç vermedi. ") + "Yeniden üretimde tekrar ücret alınabilir.", ok: "Yeniden üret" });
+  if (ok) { delete job.retry; delete job.retryNote; saveJob(job); }
   return ok;
 }
 
@@ -1389,15 +1544,15 @@ async function runInner(job) {
     // 1) Ses
     setStep("tts");
     if (!job.tts) {
+      if (!job.ttsReq) await resolvePending(job, "tts");
       if (!job.ttsReq) {
         if (job.retry === "tts" && !await confirmRetry(job, "tts")) { view("compose"); return; }
         setStatus("Ses isteği gönderiliyor…");
         const s = job.settings;
-        job.ttsReq = await submit(TTS_MODEL, {
+        await safeSubmit(job, "tts", TTS_MODEL, {
           text: job.text, voice: s.voice, language_code: TTS_LANGUAGE,
           timestamps: true,
         });
-        saveJob(job);
       }
       const r = await waitResult(job.ttsReq, "Ses")
         .then((r) => { if (!r?.audio?.url) throw new FalError("fal.ai sesi tamamlandı dedi ama ses dosyasını göndermedi.", 422); return r; }).catch((err) => { if (isGone(err)) { delete job.ttsReq; job.retry = "tts"; saveJob(job); } throw err; });
@@ -1410,6 +1565,7 @@ async function runInner(job) {
     // 2) Konuşan video
     setStep("avatar");
     if (!job.videoUrl) {
+      if (!job.avatarReq) await resolvePending(job, "video");
       if (!job.avatarReq) {
         if (job.retry === "video" && !await confirmRetry(job, "video")) { view("compose"); return; }
         setStatus("Video isteği gönderiliyor…");
@@ -1422,8 +1578,7 @@ async function runInner(job) {
           image_url = await getImageDataURL(null);
         }
         const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
-        job.avatarReq = await submit(vm.endpoint, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
-        saveJob(job);
+        await safeSubmit(job, "video", vm.endpoint, { image_url, audio_url: job.tts.audioUrl, prompt: job.settings.prompt });
       }
       const r = await waitResult(job.avatarReq, "Video")
         .then((r) => { if (!r?.video?.url) throw new FalError("fal.ai videoyu tamamlandı dedi ama video dosyasını göndermedi.", 422); return r; }).catch((err) => { if (isGone(err)) { delete job.avatarReq; job.retry = "video"; saveJob(job); } throw err; });
@@ -1449,7 +1604,8 @@ async function runInner(job) {
   } catch (err) {
     console.error(err);
     setBar(0);
-    const note = job.retry ? "“Tekrar dene”ye basarsan yeniden üretim için önce maliyet onayı sorulur."
+    const note = job.pending ? "İstek fal.ai'a ulaşmış olabilir. “Tekrar dene”de önce fal.ai'da aranır; bulunursa tekrar ödeme alınmaz."
+      : job.retry ? "“Tekrar dene”ye basarsan yeniden üretim için önce maliyet onayı sorulur."
       : isTransient(err) ? "Bağlantı düzelince “Tekrar dene”ye bas. Tamamlanan adımlar için tekrar ödeme yapılmaz."
       : err?.status === -1 ? ""
       : "Tamamlanan adımlar için tekrar ödeme yapılmaz.";
