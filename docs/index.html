@@ -665,6 +665,8 @@ function ask({ title, body = "", ok = "Tamam", cancel = "Vazgeç", danger = fals
   return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "ok"), { once: true }));
 }
 const notify = (title, body) => ask({ title, body, cancel: null });
+// Art arda tıklamada aynı işlem bitmeden ikinci kez başlamasın (üst üste onay penceresi çıkmasın)
+const once = (fn) => { let on = false; return async (...a) => { if (on) return; on = true; try { return await fn(...a); } finally { on = false; } }; };
 
 // ---- Ekranlar ----
 function getKey() { return localStorage.getItem(LS_KEY) || ""; }
@@ -1195,14 +1197,14 @@ function refreshResume() {
   $("resumeText").textContent = "“" + job.text + "”";
   $("resumeGo").textContent = job.videoUrl ? "Göster" : review ? "Dinle" : job.retry ? "Tekrar dene" : "Devam et";
 }
-$("resumeGo").onclick = () => run(loadJob());
-$("resumeDrop").onclick = async () => {
+$("resumeGo").onclick = once(() => run(loadJob()));
+$("resumeDrop").onclick = once(async () => {
   const job = loadJob();
   if (job && !job.videoUrl && !await ask({ title: "Yarım kalan iş silinsin mi?", body: "Ödenen kısım geri gelmez.", ok: "Sil", danger: true })) return;
   localStorage.removeItem(LS_JOB); refreshResume();
-};
+});
 
-$("go").onclick = async () => {
+$("go").onclick = once(async () => {
   const text = $("text").value.trim();
   if (!text) { $("text").focus(); return; }
   if (await otherTabRunning()) { notify(...OTHER_TAB_MSG); return; }
@@ -1231,7 +1233,7 @@ $("go").onclick = async () => {
   const job = { text, settings: currentSettings(), sceneId: selectedSceneId(), autoVideo: auto, createdAt: Date.now() };
   saveJob(job);
   run(job);
-};
+});
 
 function setStep(name) {
   const order = ["tts", "avatar", "caption"];
@@ -1261,7 +1263,7 @@ function view(name) {
 }
 $("newVideo").onclick = () => { $("out").pause(); view("compose"); refreshResume(); $("text").focus(); };
 $("backFromErr").onclick = () => { view("compose"); refreshResume(); };
-$("retryRun").onclick = () => run(loadJob());
+$("retryRun").onclick = once(() => run(loadJob()));
 async function confirmRetry(job, step) {
   await pricingPromise;
   const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
@@ -1308,7 +1310,7 @@ function showReview(job) {
   renderReview();
   view("review");
 }
-$("approveVideo").onclick = async () => {
+$("approveVideo").onclick = once(async () => {
   const job = reviewJob; if (!job) return;
   const vm = VIDEO_MODELS[job.settings.model] || VIDEO_MODELS.standard;
   const cost = videoCostFor(job.tts.duration || audioSecsFromTimestamps(job.tts.timestamps), vm);
@@ -1316,15 +1318,15 @@ $("approveVideo").onclick = async () => {
       !await ask({ title: "Bakiye yetmeyebilir", body: `fal.ai bakiyen ${both(balanceUsd)}, video tahmini ${both(cost)}. Bakiye yetmezse fal.ai isteği reddeder.\nfal.ai hesabına kredi yükleyip tekrar deneyebilirsin.`, ok: "Yine de dene" })) return;
   job.videoApproved = true; saveJob(job);
   run(job);
-};
-$("redoAudio").onclick = async () => {
+});
+$("redoAudio").onclick = once(async () => {
   const job = reviewJob; if (!job) return;
   await pricingPromise;
   const cost = job.text.length * ttsPerChar;
   if (!await ask({ title: `Ses yeniden üretilsin mi? (${both(cost)})`, body: "Aynı replik ve ayarlarla yeni bir okuma üretilir. Her üretimde ton biraz farklı çıkar.", ok: "Yeniden üret" })) return;
   delete job.tts; delete job.ttsReq; saveJob(job);
   run(job);
-};
+});
 $("editText").onclick = () => {
   const job = reviewJob; if (!job) return;
   $("text").value = job.text;
@@ -1359,17 +1361,21 @@ async function playOrExplain(v) {
 const RUN_LOCK = TEST_MODE ? "videoStudyosu-uretim-test" : "videoStudyosu-uretim";
 const OTHER_TAB_MSG = ["Başka bir sekmede üretim sürüyor", "Aynı anda iki sekmede üretim yapılamaz (iki kez ücret alınabilir). Diğer sekmedeki iş bitince burada “Devam et”e bas."];
 async function otherTabRunning() {
-  if (busy || !navigator.locks?.query) return false;
+  if (busy || starting || !navigator.locks?.query) return false;
   try { return (await navigator.locks.query()).held.some((l) => l.name === RUN_LOCK); } catch { return false; }
 }
+let starting = false;   // kilit beklenirken ikinci tıklama "başka sekme" uyarısı vermesin
 async function run(job) {
-  if (busy || !job) return;
-  if (!navigator.locks?.request) return runInner(job);
-  await navigator.locks.request(RUN_LOCK, { ifAvailable: true }, async (lock) => {
-    if (!lock) { notify(...OTHER_TAB_MSG); return; }
-    const fresh = loadJob();   // diğer sekme işi ilerletmiş olabilir: en güncel hali kullan
-    await runInner(fresh && fresh.createdAt === job.createdAt ? fresh : job);
-  });
+  if (busy || starting || !job) return;
+  starting = true;
+  try {
+    if (!navigator.locks?.request) return await runInner(job);
+    await navigator.locks.request(RUN_LOCK, { ifAvailable: true }, async (lock) => {
+      if (!lock) { notify(...OTHER_TAB_MSG); return; }
+      const fresh = loadJob();   // diğer sekme işi ilerletmiş olabilir: en güncel hali kullan
+      await runInner(fresh && fresh.createdAt === job.createdAt ? fresh : job);
+    });
+  } finally { starting = false; }
 }
 async function runInner(job) {
   if (busy || !job) return;
