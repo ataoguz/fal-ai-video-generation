@@ -40,7 +40,7 @@
 
   /* ---- Üst bar ---- */
   .balance-row { display: flex; justify-content: flex-end; margin: -18px 2px 18px; }
-  .balance { appearance: none; border: 0; background: #fff; border-radius: 999px; padding: 6px 12px; font: 500 13px/1 var(--sans); color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 1px 3px rgba(23,22,26,.08); }
+  .balance { appearance: none; border: 0; background: #fff; border-radius: 999px; padding: 6px 12px; font: 500 13px/1 var(--sans); color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; text-decoration: none; box-shadow: 0 1px 3px rgba(23,22,26,.08); }
   .balance svg { width: 15px; height: 15px; }
   .balance b { color: var(--ink); font-weight: 600; }
   .balance.low b { color: var(--err); }
@@ -341,7 +341,7 @@
     </div>
   </header>
   <div class="balance-row" id="balanceRow" hidden>
-    <button type="button" class="balance" id="balanceBtn" title="Yenilemek için dokun"><span data-icon="wallet"></span>Bakiye <b id="balance"></b></button>
+    <a class="balance" id="balanceBtn" href="https://fal.ai/dashboard/billing" target="_blank" rel="noopener" title="fal.ai hesabını aç"><span data-icon="wallet"></span>Bakiye <b id="balance"></b></a>
   </div>
   <div id="testNote" class="note" style="margin:-10px 0 18px" hidden><span data-icon="info"></span><span>Test modu: fal.ai'a üretim isteği gitmez, ücret alınmaz. Ses ve video, hazır örnekten (çiğ süt klibi) gelir; replik ne olursa olsun aynı örnek kullanılır.</span></div>
 
@@ -2026,7 +2026,7 @@ function renderBalance() {
   else el.textContent = cr.current_balance.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) + " " + cr.currency;
   const low = balanceUsd != null && balanceUsd < 1;
   $("balanceBtn").classList.toggle("low", low);
-  $("balanceBtn").title = (low ? "Bakiye azaldı: fal.ai hesabına kredi yükle. " : "") + "Yenilemek için dokun";
+  $("balanceBtn").title = (low ? "Bakiye azaldı: fal.ai hesabına kredi yükle. " : "") + "fal.ai hesabını aç";
   $("balanceRow").hidden = false;
 }
 async function loadBalance() {
@@ -2047,7 +2047,8 @@ async function loadBalance() {
     else if (balanceUsd == null) { el.textContent = "alınamadı"; row.hidden = false; }
   } finally { balanceBusy = false; }
 }
-$("balanceBtn").onclick = () => loadBalance();
+// fal.ai sekmesinden (ör. kredi yükledikten sonra) geri dönünce bakiyeyi yenile
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !$("balanceRow").hidden) loadBalance(); });
 const balanceLine = (cost) => balanceUsd == null ? ""
   : `\nBakiye: ${both(balanceUsd)}` + (balanceUsd < cost ? " (bu üretim için yetmeyebilir!)" : "");
 
