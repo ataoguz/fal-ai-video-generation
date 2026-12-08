@@ -1498,11 +1498,13 @@ const AUTOPLAY_MSG = "Tarayıcı videoyu oynatmaya izin vermedi. “Tekrar dene�
 // iPhone Safari ses ve sesli oynatmaya sadece dokunuş anında izin verir. Altyazı/birleştirme ise
 // dokunuştan çok sonra başlar. Bu yüzden dokunuş anında ses motoru açılır ve oynatıcılar "izinli" hale
 // getirilir; iş başlayınca bunlar kullanılır. (Masaüstü tarayıcılarda zararsız.)
-let sharedAC = null;
+let sharedAC = null, acInUse = 0;
 const blessedVideos = [];
 function unlockMedia(n = 1) {
   try {
-    if (!sharedAC || sharedAC.state === "closed") sharedAC = new AudioContext();
+    // Uygulamadan çıkıp dönünce iPhone eski ses motorunu durdurabiliyor: kullanılmıyorsa her dokunuşta yenisini aç
+    if (sharedAC && (acInUse === 0 || !(busy || mergeBusy || histBusy))) { try { sharedAC.close(); } catch {} sharedAC = null; acInUse = 0; }
+    if (!sharedAC) sharedAC = new AudioContext();
     if (sharedAC.state !== "running") sharedAC.resume().catch(() => {});
   } catch {}
   while (blessedVideos.length < n) {
@@ -1512,12 +1514,29 @@ function unlockMedia(n = 1) {
   }
 }
 const takeVideo = () => { const v = blessedVideos.shift() || document.createElement("video"); v.playsInline = true; v.preload = "auto"; return v; };
-const takeAudioContext = () => (sharedAC && sharedAC.state !== "closed") ? sharedAC : (sharedAC = new AudioContext());
+const takeAudioContext = () => { acInUse++; return (sharedAC && sharedAC.state !== "closed") ? sharedAC : (sharedAC = new AudioContext()); };
 // Ortak ses motorunu kapatma: sadece bu işin bağlantılarını kes
-const releaseAudio = (ac, nodes) => { nodes.forEach((n) => { try { n.disconnect(); } catch {} }); if (ac !== sharedAC) try { ac.close(); } catch {} };
+const releaseAudio = (ac, nodes) => {
+  acInUse = Math.max(0, acInUse - 1);
+  nodes.forEach((n) => { try { n.disconnect(); } catch {} });
+  if (ac !== sharedAC) try { ac.close(); } catch {}
+};
+// Video oynarken ilerlemesi durursa (ör. ses motoru durdu) sonsuza kadar beklememek için
+const STALL_MSG = "Video oynatılırken takıldı. “Tekrar dene”ye bas ve bitene kadar bu sayfada kal.";
+function watchStall(v, msg = STALL_MSG, ms = 8000) {
+  let last = -1, since = Date.now(), id;
+  const p = new Promise((_, rej) => {
+    id = setInterval(() => {
+      if (v.ended || document.visibilityState === "hidden") { since = Date.now(); return; }
+      if (v.currentTime !== last) { last = v.currentTime; since = Date.now(); return; }
+      if (Date.now() - since > ms) { clearInterval(id); try { v.pause(); } catch {} rej(new Error(msg)); }
+    }, 500);
+  });
+  return { p, stop: () => clearInterval(id) };
+}
 async function resumeAudio(ac, msg = AUTOPLAY_MSG) {
   await Promise.race([ac.resume(), sleep(2500)]);
-  if (ac.state !== "running") { try { ac.close(); } catch {} if (ac === sharedAC) sharedAC = null; throw new Error(msg); }
+  if (ac.state !== "running") { try { ac.close(); } catch {} if (ac === sharedAC) { sharedAC = null; acInUse = 0; } throw new Error(msg); }
 }
 const LEFT_MSG = "Altyazı basılırken sayfadan çıkıldı; video bozuk çıkabilirdi. “Tekrar dene”ye bas ve bitene kadar bu sayfada kal.";
 // Video bitene kadar bekler; bu arada sayfa arka plana alınırsa (uygulamadan çıkma) kaydı bozmamak için durur
@@ -1745,9 +1764,10 @@ async function burnCaptions(rawBlob, words, onProgress) {
   await resumeAudio(ac);
   rec.start(250);
   loop();
-  try { await playOrExplain(v); await endedOrLeft(v); }
-  catch (err) { running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); releaseAudio(ac, [src, dest]); URL.revokeObjectURL(v.src); throw err; }
-  draw(); running = false;
+  const stall = watchStall(v);
+  try { await Promise.race([(async () => { await playOrExplain(v); await endedOrLeft(v); })(), stall.p]); }
+  catch (err) { stall.stop(); running = false; try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); releaseAudio(ac, [src, dest]); URL.revokeObjectURL(v.src); throw err; }
+  stall.stop(); draw(); running = false;
   await sleep(150);
   rec.stop(); await stopped;
   stream.getTracks().forEach((t) => t.stop());
@@ -1932,8 +1952,9 @@ async function mergeClips(list, fade, onProgress) {
   for (idx = 0; idx < vids.length; idx++) {
     const v = vids[idx];
     v.currentTime = 0;
-    try { await playOrExplain(v); await endedOrLeft(v, "Birleştirme sırasında sayfadan çıkıldı; video bozuk çıkabilirdi. “Birleştir”e tekrar bas ve bitene kadar bu sayfada kal."); }
-    catch (err) { running = false; vids.forEach((x) => x.pause()); try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); releaseAudio(ac, [...srcs, gain, dest]); throw new Error(err.message.replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "“Birleştir”e tekrar bas.")); }
+    const stall = watchStall(v, "Birleştirirken video takıldı. “Birleştir”e tekrar bas ve bitene kadar bu sayfada kal.");
+    try { await Promise.race([(async () => { await playOrExplain(v); await endedOrLeft(v, "Birleştirme sırasında sayfadan çıkıldı; video bozuk çıkabilirdi. “Birleştir”e tekrar bas ve bitene kadar bu sayfada kal."); })(), stall.p]); stall.stop(); }
+    catch (err) { stall.stop(); running = false; vids.forEach((x) => x.pause()); try { rec.stop(); } catch {} stream.getTracks().forEach((t) => t.stop()); releaseAudio(ac, [...srcs, gain, dest]); throw new Error(err.message.replace("“Tekrar dene”ye bas; altyazı hemen basılmaya başlar.", "“Birleştir”e tekrar bas.")); }
     done += list[idx].duration;
     if (idx === vids.length - 1) break;
   }
