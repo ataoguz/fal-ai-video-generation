@@ -5,7 +5,8 @@ out/
 *.mp3
 __pycache__/
 .DS_Store
-docs/test/
+# Test modu örnekleri yayında (sayfadaki ?test için)
+!docs/test/*.mp4
 
 # Notlar sadece yerelde kalsın (GitHub'a gitmesin)
 *.md
