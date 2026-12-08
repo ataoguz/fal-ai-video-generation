@@ -1673,13 +1673,19 @@ function wordsFromTimestamps(ts) {
     cur.text += ch; cur.end = ends[i];
   });
   if (cur) words.push(cur);
-  for (const w of words) w.text = w.text.replace(/[.,!?;:"“”]/g, "").toLocaleUpperCase("tr-TR");
+  for (const w of words) {
+    w.brk = /[.,!?;:…]["“”')]*$/.test(w.text);   // cümle/duraklama sonu: altyazı kutusu burada biter
+    w.text = w.text.replace(/[.,!?;:"“”…]/g, "").toLocaleUpperCase("tr-TR");
+  }
   return words.filter((w) => w.text);
 }
 
 function buildCues(words) {
   const cues = [], groups = [];
-  for (let i = 0; i < words.length; i += MAX_WORDS) groups.push(words.slice(i, i + MAX_WORDS));
+  // En fazla MAX_WORDS kelime; noktalama varsa kutu orada biter (iki cümle aynı kutuya düşmesin)
+  let g = [];
+  for (const w of words) { g.push(w); if (g.length === MAX_WORDS || w.brk) { groups.push(g); g = []; } }
+  if (g.length) groups.push(g);
   groups.forEach((g, gi) => g.forEach((w, wi) => {
     const end = wi + 1 < g.length ? g[wi + 1].start
       : gi + 1 < groups.length ? groups[gi + 1][0].start

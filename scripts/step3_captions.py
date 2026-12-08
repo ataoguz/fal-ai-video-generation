@@ -31,7 +31,8 @@ def words_from_timestamps(ts):
         cur["text"] += c; cur["end"] = e
     if cur: words.append(cur)
     for w in words:
-        w["text"] = tr_upper(re.sub(r"[.,!?;:\"“”]", "", w["text"]))
+        w["brk"] = bool(re.search(r"[.,!?;:…][\"“”')]*$", w["text"]))  # cümle sonu: kutu burada biter
+        w["text"] = tr_upper(re.sub(r"[.,!?;:\"“”…]", "", w["text"]))
     return [w for w in words if w["text"]]
 
 
@@ -55,7 +56,13 @@ Style: Cap,Arial,{int(h*0.045)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = []
-    groups = [words[i:i + MAX_WORDS] for i in range(0, len(words), MAX_WORDS)]
+    groups, g = [], []
+    for w in words:  # en fazla MAX_WORDS kelime; noktalamada kutu biter
+        g.append(w)
+        if len(g) == MAX_WORDS or w.get("brk"):
+            groups.append(g); g = []
+    if g:
+        groups.append(g)
     for gi, g in enumerate(groups):
         for wi, word in enumerate(g):
             start = word["start"]
