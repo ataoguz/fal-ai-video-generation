@@ -1766,8 +1766,8 @@ function showResult(rawBlob, capBlob, note = "") {
   const stamp = fileStamp();
   $("out").src = capUrl || rawUrl;
   $("dlCap").hidden = !capBlob;
-  if (capBlob) { $("dlCap").href = capUrl; $("dlCap").download = `video_altyazili_${stamp}.${ext}`; }
-  $("dlRaw").href = rawUrl; $("dlRaw").download = `video_altyazisiz_${stamp}.mp4`;
+  if (capBlob) { $("dlCap").href = capUrl; $("dlCap").download = `video_altyazili_${stamp}.${ext}`; $("dlCap")._blob = capBlob; }
+  $("dlRaw").href = rawUrl; $("dlRaw").download = `video_altyazisiz_${stamp}.mp4`; $("dlRaw")._blob = rawBlob;
   $("dlRaw").className = capBlob ? "btn secondary" : "btn primary wide";
   $("dlRaw").innerHTML = capBlob ? "Altyazısız" : svg("download") + "Altyazısız videoyu indir";
   $("toMerge").hidden = !lastCapBlob;
@@ -1877,7 +1877,7 @@ $("mergeGo").onclick = async () => {
     const ext = out.type.includes("mp4") ? "mp4" : "webm";
     $("mergeOut").src = mergeUrl;
     $("mergeDl").href = mergeUrl;
-    $("mergeDl").download = `birlesik_${fileStamp()}.${ext}`;
+    $("mergeDl").download = `birlesik_${fileStamp()}.${ext}`; $("mergeDl")._blob = out;
     mergeView("result");
   } catch (err) {
     console.error(err);
@@ -2105,6 +2105,33 @@ function togglePlay(i) {
   v.play().catch(() => {});
 }
 function hstat(i, msg, bad = false) { const el = $("hs" + i); if (el) { el.textContent = msg; el.classList.toggle("bad", bad); } }
+// Telefonda (iPhone/Android) indirme yerine Paylaş menüsü açılır: "Videoyu Kaydet" ile tek dokunuşta Fotoğraflar'a.
+// Paylaş menüsü sadece dokunuş anında açılabilir; bilgisayarda normal indirme kalır.
+const fileFor = (blob, name) => new File([blob], name, { type: blob.type || "video/mp4" });
+function canShareFile(f) {
+  try { return matchMedia("(pointer: coarse)").matches && !!navigator.canShare?.({ files: [f] }); } catch { return false; }
+}
+function shareFile(f, blob, onDone) {   // dokunuş anında çağrılır
+  navigator.share({ files: [f] }).then(() => onDone?.("ok"), (err) => {
+    if (err?.name === "AbortError") return onDone?.("cancel");
+    console.warn("Paylaş menüsü açılamadı, indiriliyor:", err); saveBlob(blob, f.name); onDone?.("download");
+  });
+}
+for (const id of ["dlCap", "dlRaw", "mergeDl"]) $(id).addEventListener("click", (e) => {
+  const a = e.currentTarget, blob = a._blob; if (!blob) return;
+  const f = fileFor(blob, a.download); if (!canShareFile(f)) return;   // normal indirme
+  e.preventDefault(); shareFile(f, blob);
+});
+// Geçmiş: video hazır olduğunda dokunuş yok; telefonda "Kaydet / Paylaş" düğmesi gösterilir
+function deliverHist(i, blob, name) {
+  const f = fileFor(blob, name);
+  if (!canShareFile(f)) { saveBlob(blob, name); hstat(i, "İndirildi."); return; }
+  const el = $("hs" + i); if (!el) return;
+  el.classList.remove("bad"); el.textContent = "Hazır. ";
+  const b = document.createElement("button"); b.type = "button"; b.className = "btn secondary"; b.textContent = "Kaydet / Paylaş";
+  b.onclick = () => shareFile(f, blob, (r) => r !== "cancel" && hstat(i, r === "ok" ? "Tamam." : "İndirildi."));
+  el.append(b);
+}
 function saveBlob(blob, name) {
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -2125,13 +2152,13 @@ async function histAction(i, kind) {
       if (!r.ok) throw new Error(r.status === 404 || r.status === 403 ? "Video fal.ai'da artık yok." : "Video indirilemedi (" + r.status + ").");
       rawBlob = await r.blob();
     }
-    if (kind === "raw") { saveBlob(rawBlob, `video_altyazisiz_${stamp}.mp4`); hstat(i, "İndirildi."); return; }
+    if (kind === "raw") { deliverHist(i, rawBlob, `video_altyazisiz_${stamp}.mp4`); return; }
     if (!capBlob) {
       capBlob = await burnCaptions(rawBlob, wordsFromTimestamps(h.timestamps), (p) => hstat(i, `Altyazı basılıyor · %${Math.round(p * 100)}`));
       capCache.set(h.id, capBlob);
     }
     const ext = capBlob.type.includes("mp4") ? "mp4" : "webm";
-    if (kind === "cap") { saveBlob(capBlob, `video_altyazili_${stamp}.${ext}`); hstat(i, "İndirildi."); }
+    if (kind === "cap") deliverHist(i, capBlob, `video_altyazili_${stamp}.${ext}`);
     else {
       await addClips([{ blob: capBlob, name: h.text ? h.text.slice(0, 40) : `Video ${fmtDate(h.date)}` }]);
       hstat(i, "Birleştir'e eklendi.");
