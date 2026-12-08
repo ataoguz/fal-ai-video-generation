@@ -1816,21 +1816,34 @@ const fmtSec = (x) => x.toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + 
 async function probeClip(blob, name) {
   const url = URL.createObjectURL(blob);
   const v = document.createElement("video");
-  v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
-  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error(`“${name}” açılamadı. MP4 ya da WEBM bir video seç.`)); });
-  if (!isFinite(v.duration)) {   // bazı kayıtlarda süre bilinmiyor: sona atlayıp öğren
-    v.currentTime = 1e9; await new Promise((r) => (v.onseeked = r));
-  }
+  v.muted = true; v.playsInline = true; v.preload = "auto";
+  // Her adım süre sınırlı: iPhone bazen hiç olay göndermiyor, sessizce asılı kalmasın
+  const step = (ev, ms = 15000) => new Promise((res, rej) => {
+    const done = (fn) => { clearTimeout(t); v.removeEventListener(ev, ok); v.removeEventListener("error", bad); fn(); };
+    const ok = () => done(res);
+    const bad = () => done(() => rej(new Error(`“${name}” açılamadı. MP4, MOV ya da WEBM bir video seç.`)));
+    const t = setTimeout(() => done(() => rej(new Error(`“${name}” okunamadı (zaman aşımı). Videoyu tekrar seçmeyi dene.`))), ms);
+    v.addEventListener(ev, ok); v.addEventListener("error", bad);
+  });
+  try {
+    const meta = step("loadedmetadata"); v.src = url; v.load(); await meta;   // iPhone: load() denmeden yüklemiyor
+    if (!isFinite(v.duration)) {   // bazı kayıtlarda süre bilinmiyor: sona atlayıp öğren
+      const s = step("seeked"); v.currentTime = 1e9; await s;
+    }
+  } catch (err) { URL.revokeObjectURL(url); throw err; }
   const duration = v.duration;
-  v.currentTime = Math.min(0.3, duration / 2); await new Promise((r) => (v.onseeked = r));
+  try { const s = step("seeked", 8000); v.currentTime = Math.min(0.3, duration / 2); await s; } catch {}   // küçük resim alınamazsa da ekle
   const c = document.createElement("canvas"); c.width = 120; c.height = Math.round(120 * v.videoHeight / v.videoWidth) || 213;
   c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
   return { id: Math.random().toString(36).slice(2), name, blob, url, duration, w: v.videoWidth, h: v.videoHeight, thumb: c.toDataURL("image/jpeg", 0.7) };
 }
 async function addClips(items) {
+  let n = 0;
   for (const { blob, name } of items) {
+    $("clipCount").textContent = `Ekleniyor… (${++n}/${items.length})`;
     try { clips.push(await probeClip(blob, name)); }
     catch (err) { notify("Video eklenemedi", err.message); }
+    renderClips();
   }
   renderClips();
 }
